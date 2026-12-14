@@ -25,6 +25,8 @@ namespace NXProject.Views
         private static readonly Dictionary<string, PostTaskWindow> _open = new();
         private static bool _restored;
         private static bool _shuttingDown;
+        // Bandeja pedida na hora ("Minimizar para a bandeja agora"), independente da opção permanente.
+        private static bool _forcedTray;
         private static PostTaskStore.Settings? _settings;
         private static NxTrayIcon? _tray;
         // Janelas do NXProject escondidas na bandeja (para voltarem as mesmas, na mesma ordem).
@@ -123,12 +125,14 @@ namespace NXProject.Views
                 menu.Items.Add(mi);
                 return mi;
             }
-            if (fromTray) { Item("PostTask_TrayShowApp", ShowApp); menu.Items.Add(new System.Windows.Controls.Separator()); }
+            if (fromTray) { Item("PostTask_TrayShowApp", RestoreFromTray); menu.Items.Add(new System.Windows.Controls.Separator()); }
             var any = _open.Count > 0;
             if (Hidden) Item("PostTask_ShowAll", () => SetHidden(false), any, _open.Count.ToString());
             else Item("PostTask_HideAll", () => SetHidden(true), any, _open.Count.ToString());
             Item("PostTask_UnpinAll", () => UnpinAll(owner), any);
             menu.Items.Add(new System.Windows.Controls.Separator());
+            if (!fromTray)
+                Item("PostTask_MinimizeToTray", MinimizeToTrayNow).ToolTip = AppStrings.Get("PostTask_MinimizeToTrayTip");
             var tray = Item("PostTask_TrayMode", () => TrayMode = !TrayMode);
             tray.IsCheckable = true; tray.IsChecked = TrayMode; tray.StaysOpenOnClick = false;
             tray.ToolTip = AppStrings.Get("PostTask_TrayModeTip");
@@ -150,9 +154,38 @@ namespace NXProject.Views
             };
         }
 
+        /// <summary>
+        /// "Minimizar para a bandeja agora", do 📌 do TaskBoard: vale mesmo com a opção de bandeja
+        /// desligada e sem Postite fixado. O ícone dura até o NXProject voltar por ele.
+        /// </summary>
+        public static void MinimizeToTrayNow()
+        {
+            _forcedTray = true;
+            UpdateTray();
+            if (_tray is not { IsShown: true })
+            {
+                _forcedTray = false;
+                UpdateTray();
+                MessageBox.Show(AppStrings.Get("PostTask_TrayUnavailable"), "NXProject",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            HideApp();
+        }
+
+        /// <summary>Volta pelo ícone: o ícone forçado sai junto (o da opção permanente fica).</summary>
+        private static void RestoreFromTray()
+        {
+            ShowApp();
+            if (!_forcedTray) return;
+            _forcedTray = false;
+            UpdateTray();
+        }
+
         private static void HideApp()
         {
-            if (_tray == null) return;
+            // Ícone recusado pelo Windows: esconder deixaria o NXProject sem caminho de volta.
+            if (_tray is not { IsShown: true }) return;
             var app = Application.Current.Windows.OfType<Window>()
                 .Where(x => x is not PostTaskWindow && x.IsVisible).ToList();
             foreach (var x in app) { x.Hide(); if (!_hiddenApp.Contains(x)) _hiddenApp.Add(x); }
@@ -184,13 +217,13 @@ namespace NXProject.Views
         /// <summary>O ícone existe só com a bandeja ligada E algum Postite fixado.</summary>
         private static void UpdateTray()
         {
-            var need = TrayMode && _open.Count > 0 && !_shuttingDown;
+            var need = ((TrayMode && _open.Count > 0) || _forcedTray) && !_shuttingDown;
             if (need && _tray == null)
             {
                 try
                 {
                     _tray = new NxTrayIcon("NXProject");
-                    _tray.Click += ShowApp;
+                    _tray.Click += RestoreFromTray;
                     _tray.RightClick += ShowTrayMenu;
                 }
                 catch { _tray = null; /* sem bandeja, o NXProject segue na barra como sempre */ }
@@ -307,7 +340,7 @@ namespace NXProject.Views
         /// </summary>
         public static async Task OpenInTaskBoardAsync(PostTaskWindow w)
         {
-            ShowApp();
+            RestoreFromTray();
             var kind = w.Note.Kind;
             var c = w.Note.Content;
             var board = Application.Current.Windows.OfType<TfsSprintWindow>().FirstOrDefault(b => b.Backend == kind);

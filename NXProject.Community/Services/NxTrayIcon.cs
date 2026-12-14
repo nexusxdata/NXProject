@@ -55,6 +55,9 @@ namespace NXProject.Community.Services
             Add();
         }
 
+        /// <summary>O Windows aceitou o ícone. Sem isto, esconder o app o deixaria sem caminho de volta.</summary>
+        public bool IsShown => _added;
+
         public void SetTip(string tip)
         {
             _tip = tip;

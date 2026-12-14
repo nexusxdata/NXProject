@@ -161,6 +161,21 @@ namespace NXProject.Views
         private void ShowColorMenu(Button anchor)
         {
             var menu = new ContextMenu { PlacementTarget = anchor, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+            var byState = StatePalette(Note.Content.State);
+            var auto = new MenuItem
+            {
+                Header = AppStrings.Get("PostTask_Color_Auto"), ToolTip = AppStrings.Get("PostTask_Color_AutoTip"),
+                IsCheckable = true, IsChecked = !Note.ColorChosen,
+                Icon = new Border
+                {
+                    Width = 16, Height = 16, CornerRadius = new CornerRadius(3),
+                    Background = new SolidColorBrush(byState.Body),
+                    BorderBrush = new SolidColorBrush(byState.Header), BorderThickness = new Thickness(2)
+                }
+            };
+            auto.Click += (_, _) => { Note.ColorChosen = false; ApplyColor(); PostTasks.Persist(); };
+            menu.Items.Add(auto);
+            menu.Items.Add(new Separator());
             foreach (var p in Palette)
             {
                 var swatch = new Border
@@ -172,18 +187,40 @@ namespace NXProject.Views
                 var item = new MenuItem
                 {
                     Header = AppStrings.Get("PostTask_Color_" + p.Name), Icon = swatch,
-                    IsCheckable = true, IsChecked = p.Name == Note.Color
+                    IsCheckable = true, IsChecked = Note.ColorChosen && p.Name == Note.Color
                 };
                 var name = p.Name;
-                item.Click += (_, _) => { Note.Color = name; ApplyColor(); PostTasks.Persist(); };
+                item.Click += (_, _) => { Note.Color = name; Note.ColorChosen = true; ApplyColor(); PostTasks.Persist(); };
                 menu.Items.Add(item);
             }
             menu.IsOpen = true;
         }
 
+        /// <summary>
+        /// Cor automática pelo estado: dá para ler o andamento de longe, com vários Postites na
+        /// tela. Novo/Ativo/Fechado no mesmo critério do TaskBoard (<see cref="TfsImportService.NormalizeTaskState"/>).
+        /// </summary>
+        internal static (string Name, Color Body, Color Header) StatePalette(string? state) =>
+            Palette.First(p => p.Name == TfsImportService.NormalizeTaskState(state) switch
+            {
+                "New" => "Blue",
+                "Active" => "Yellow",
+                "Closed" => "Green",
+                _ => "Gray"
+            });
+
+        /// <summary>Cor forte do selo de estado (texto branco legível).</summary>
+        private static Color StateBadgeColor(string? state) => TfsImportService.NormalizeTaskState(state) switch
+        {
+            "New" => Color.FromRgb(0x2F, 0x6F, 0xC0),
+            "Active" => Color.FromRgb(0xB8, 0x80, 0x00),
+            "Closed" => Color.FromRgb(0x2E, 0x8B, 0x3A),
+            _ => Color.FromRgb(0x70, 0x70, 0x70)
+        };
+
         private void ApplyColor()
         {
-            var p = Palette.FirstOrDefault(x => x.Name == Note.Color);
+            var p = Note.ColorChosen ? Palette.FirstOrDefault(x => x.Name == Note.Color) : StatePalette(Note.Content.State);
             if (p.Name == null) p = Palette[0];
             Background = new SolidColorBrush(p.Body);
             _header.Background = new SolidColorBrush(p.Header);
@@ -204,6 +241,8 @@ namespace NXProject.Views
         {
             var c = Note.Content;
             Title = $"#{c.Id} {c.Title}";
+            // A Task pode ter mudado de estado (↻ ou TaskBoard): a cor automática acompanha.
+            ApplyColor();
 
             // Prioridade e id na faixa de cima: é o que se procura de longe.
             if (_header.Child is DockPanel dock)
@@ -218,6 +257,14 @@ namespace NXProject.Views
                         Padding = new Thickness(4, 0, 4, 0), Margin = new Thickness(0, 0, 6, 0),
                         ToolTip = AppStrings.Get("PostTask_PriorityTip"),
                         Child = new TextBlock { Text = "P" + c.Priority, FontSize = 10, FontWeight = FontWeights.Bold, Foreground = Brushes.White }
+                    });
+                if (!string.IsNullOrWhiteSpace(c.State))
+                    left.Children.Add(new Border
+                    {
+                        Background = new SolidColorBrush(StateBadgeColor(c.State)), CornerRadius = new CornerRadius(3),
+                        Padding = new Thickness(4, 0, 4, 0), Margin = new Thickness(0, 0, 6, 0),
+                        ToolTip = AppStrings.Get("PostTask_StateTip"),
+                        Child = new TextBlock { Text = c.State, FontSize = 10, FontWeight = FontWeights.Bold, Foreground = Brushes.White }
                     });
                 var id = new TextBlock
                 {
@@ -264,7 +311,8 @@ namespace NXProject.Views
             });
 
             var who = string.IsNullOrWhiteSpace(c.AssignedTo) ? AppStrings.Get("PostTask_Unassigned") : ShortName(c.AssignedTo);
-            _body.Children.Add(Line($"{c.State} · {who}", Brushes.Black, top: 4));
+            // O estado está no selo da faixa de cima; aqui fica só quem faz.
+            _body.Children.Add(Line(who, Brushes.Black, top: 4));
 
             var closed = TfsImportService.NormalizeTaskState(c.State) == "Closed";
             if (c.EstimateHours is double est)

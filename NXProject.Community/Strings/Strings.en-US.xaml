@@ -3209,6 +3209,9 @@ Fields are created on the project, not on the issues, and can be removed from Gi
     <sys:String x:Key="PostTask_RefreshTip">Refresh from the server</sys:String>
     <sys:String x:Key="PostTask_LocalRefreshTip">Local Project: the Post-Task is refreshed while the project's TaskBoard is open.</sys:String>
     <sys:String x:Key="PostTask_ColorTip">Choose a color</sys:String>
+    <sys:String x:Key="PostTask_Color_Auto">Automatic (by state)</sys:String>
+    <sys:String x:Key="PostTask_Color_AutoTip">Blue = New, Yellow = Active, Green = Closed, Gray = others. Changes by itself as the Task moves.</sys:String>
+    <sys:String x:Key="PostTask_StateTip">Task state on the server (as of the latest snapshot)</sys:String>
     <sys:String x:Key="PostTask_Color_Yellow">Yellow</sys:String>
     <sys:String x:Key="PostTask_Color_Green">Green</sys:String>
     <sys:String x:Key="PostTask_Color_Pink">Pink</sys:String>
@@ -3253,6 +3256,9 @@ Fields are created on the project, not on the issues, and can be removed from Gi
     <sys:String x:Key="PostTask_UnpinAll">Unpin all Post-Tasks…</sys:String>
     <sys:String x:Key="PostTask_UnpinAllConfirm">Unpin the {0} Post-Tasks? They leave the desktop and will not come back next time.</sys:String>
     <sys:String x:Key="PostTask_TrayMode">NXProject in the tray while a Post-Task is pinned</sys:String>
+    <sys:String x:Key="PostTask_MinimizeToTray">Minimize to the tray now</sys:String>
+    <sys:String x:Key="PostTask_MinimizeToTrayTip">Hides NXProject and leaves only an icon near the clock, even with the option below turned off. Click the icon to bring it back. On Windows 11 the icon may be tucked under the ^ arrow next to the clock; drag it from there onto the taskbar to keep it always visible.</sys:String>
+    <sys:String x:Key="PostTask_TrayUnavailable">Windows did not accept the NXProject icon in the notification area. NXProject stays on the taskbar.</sys:String>
     <sys:String x:Key="PostTask_TrayModeTip">With a Post-Task pinned, minimizing NXProject removes its windows from the taskbar and leaves only an icon near the clock. Click the icon to bring it back. Closing still closes NXProject.</sys:String>
     <sys:String x:Key="PostTask_TrayShowApp">Show NXProject</sys:String>
     <sys:String x:Key="PostTask_TrayExit">Close NXProject</sys:String>

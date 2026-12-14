@@ -36,6 +36,11 @@ namespace NXProject.Services
         public double Width { get; set; } = 270;
         public double Height { get; set; } = 180;
         public string Color { get; set; } = "Yellow";
+        /// <summary>
+        /// A pessoa escolheu a cor no 🎨. Sem escolha, a cor segue o estado da Task (New, Active,
+        /// Closed) e muda sozinha quando ela anda. Nota antiga sem o campo cai no automático.
+        /// </summary>
+        public bool ColorChosen { get; set; }
         public bool Topmost { get; set; }
 
         public string Key => PostTaskStore.KeyOf(Backend, Content.Id);

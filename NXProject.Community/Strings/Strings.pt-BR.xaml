@@ -3207,6 +3207,9 @@ Os campos são criados no projeto, não nas issues, e podem ser removidos pela t
     <sys:String x:Key="PostTask_RefreshTip">Atualizar do servidor</sys:String>
     <sys:String x:Key="PostTask_LocalRefreshTip">Projeto Local: o Postite é atualizado quando o TaskBoard do projeto estiver aberto.</sys:String>
     <sys:String x:Key="PostTask_ColorTip">Escolher a cor</sys:String>
+    <sys:String x:Key="PostTask_Color_Auto">Automática (pelo estado)</sys:String>
+    <sys:String x:Key="PostTask_Color_AutoTip">Azul = New, Amarelo = Active, Verde = Closed, Cinza = outros. Muda sozinha quando a Task anda.</sys:String>
+    <sys:String x:Key="PostTask_StateTip">Estado da Task no servidor (no retrato mais recente)</sys:String>
     <sys:String x:Key="PostTask_Color_Yellow">Amarelo</sys:String>
     <sys:String x:Key="PostTask_Color_Green">Verde</sys:String>
     <sys:String x:Key="PostTask_Color_Pink">Rosa</sys:String>
@@ -3251,6 +3254,9 @@ Os campos são criados no projeto, não nas issues, e podem ser removidos pela t
     <sys:String x:Key="PostTask_UnpinAll">Desafixar todos os Postites…</sys:String>
     <sys:String x:Key="PostTask_UnpinAllConfirm">Desafixar os {0} Postites? Eles saem da área de trabalho e não voltam na próxima abertura.</sys:String>
     <sys:String x:Key="PostTask_TrayMode">NXProject na bandeja enquanto houver Postite</sys:String>
+    <sys:String x:Key="PostTask_MinimizeToTray">Minimizar para a bandeja agora</sys:String>
+    <sys:String x:Key="PostTask_MinimizeToTrayTip">Esconde o NXProject e deixa só o ícone perto do relógio, mesmo com a opção abaixo desligada. Clique no ícone para voltar. No Windows 11 o ícone pode ficar escondido na seta ^ ao lado do relógio; arraste-o de lá para a barra para deixá-lo sempre à vista.</sys:String>
+    <sys:String x:Key="PostTask_TrayUnavailable">O Windows não aceitou o ícone do NXProject na área de notificação. O NXProject continua na barra de tarefas.</sys:String>
     <sys:String x:Key="PostTask_TrayModeTip">Com Postite fixado, minimizar o NXProject tira as janelas da barra de tarefas e deixa só um ícone perto do relógio. Clique no ícone para voltar. Fechar continua fechando o NXProject.</sys:String>
     <sys:String x:Key="PostTask_TrayShowApp">Mostrar o NXProject</sys:String>
     <sys:String x:Key="PostTask_TrayExit">Fechar o NXProject</sys:String>
