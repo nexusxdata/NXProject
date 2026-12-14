@@ -795,6 +795,28 @@ namespace NXProject.Views
             // restauração acontece uma vez por processo, venha de onde vier).
             Loaded += (_, _) => PostTasks.RestoreOnce();
             PostTasks.HookWindow(this);
+            // Postite fixado ou retirado em outro lugar (✕ da nota, desafixar todos): o 📌 do
+            // card acompanha sem redesenhar o board.
+            PostTasks.Changed += RepaintPinButtons;
+            Closed += (_, _) => PostTasks.Changed -= RepaintPinButtons;
+        }
+
+        // 📌 dos cards desenhados agora, por id da Task (o redesenho troca os botões).
+        private readonly Dictionary<int, Button> _pinButtons = new();
+
+        private void RepaintPinButtons()
+        {
+            foreach (var kv in _pinButtons) PaintPinButton(kv.Value, kv.Key);
+        }
+
+        /// <summary>📌 com dois estados: pressionado = o Postite está na área de trabalho.</summary>
+        private void PaintPinButton(Button b, int id)
+        {
+            var on = PostTasks.IsPinned(_backend, id);
+            b.Background = on ? new SolidColorBrush(Color.FromRgb(0xFF, 0xE8, 0x7C)) : SystemColors.ControlBrush;
+            b.BorderBrush = on ? new SolidColorBrush(Color.FromRgb(0xB8, 0x8A, 0x00)) : SystemColors.ControlDarkBrush;
+            b.BorderThickness = new Thickness(on ? 2 : 1);
+            b.ToolTip = AppStrings.Get(on ? "PostTask_CardUnpinTip" : "PostTask_MenuTip");
         }
 
         /// <summary>Botão 📌 da barra: o menu dos Postites (o mesmo do ícone da bandeja).</summary>
@@ -8330,8 +8352,15 @@ namespace NXProject.Views
             if (!isNew)
             {
                 var pin = new Button { Content = "📌", FontSize = 11, Padding = new Thickness(4, 0, 4, 0),
-                    Margin = new Thickness(0, 0, 3, 2), ToolTip = AppStrings.Get("PostTask_MenuTip") };
-                pin.Click += (_, _) => { if (PostTaskOf(t.Id) is { } c) PostTasks.Pin(_backend, c); };
+                    Margin = new Thickness(0, 0, 3, 2) };
+                // Dois estados: solto = fixa o Postite; pressionado = retira.
+                pin.Click += (_, _) =>
+                {
+                    if (PostTasks.IsPinned(_backend, t.Id)) PostTasks.Unpin(_backend, t.Id);
+                    else if (PostTaskOf(t.Id) is { } c) PostTasks.Pin(_backend, c);
+                };
+                _pinButtons[t.Id] = pin;
+                PaintPinButton(pin, t.Id);
                 actions.Children.Add(pin);
             }
             // Botão Doing: marcar só faz sentido no que já começou — em New não há andamento,

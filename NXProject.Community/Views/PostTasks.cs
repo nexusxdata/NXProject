@@ -35,6 +35,12 @@ namespace NXProject.Views
         private static List<PostTask> Notes => _notes ??= PostTaskStore.Load();
         private static PostTaskStore.Settings Settings => _settings ??= PostTaskStore.LoadSettings();
 
+        /// <summary>
+        /// Um Postite foi fixado ou retirado (por qualquer caminho: card, nota, menu). O 📌 do
+        /// card do TaskBoard ouve para mostrar se está pressionado.
+        /// </summary>
+        public static event Action? Changed;
+
         /// <summary>Quantos Postites estão fixados agora.</summary>
         public static int Count => _open.Count;
 
@@ -88,6 +94,13 @@ namespace NXProject.Views
             Show(note);
             Persist();
             UpdateTray();
+            Changed?.Invoke();
+        }
+
+        /// <summary>Retira o Postite do card (o mesmo que o ✕ da nota).</summary>
+        public static void Unpin(NxBackendKind kind, int id)
+        {
+            if (_open.TryGetValue(PostTaskStore.KeyOf(kind.ToString(), id), out var w)) w.Close();
         }
 
         /// <summary>Oculta ou mostra todos os Postites, sem desafixar.</summary>
@@ -472,6 +485,7 @@ namespace NXProject.Views
             Notes.Remove(w.Note);
             Persist();
             UpdateTray();
+            Changed?.Invoke();
         }
 
         private static void Show(PostTask note)
