@@ -321,6 +321,58 @@ namespace NXProject.Views
             catch (Exception ex) { w.SetStatus(ex.Message, error: true); }
         }
 
+        /// <summary>
+        /// ✎ do Postite: edita e grava a descrição da Task SEM abrir o NXProject nem o board. O
+        /// editor é o mesmo do ✎ do card; a gravação vai pela fachada do destino
+        /// (<see cref="INxBoardWriter.SaveDescriptionAsync"/>) — o mesmo roteiro do Salvar do board.
+        /// </summary>
+        public static async Task EditDescriptionAsync(PostTaskWindow w)
+        {
+            var (src, why) = SourceFor(w.Note);
+            if (src == null) { w.SetStatus(why, error: true); return; }
+            var kind = w.Note.Kind;
+            var c = w.Note.Content;
+
+            // Descrição já alterada no TaskBoard e não salva: gravar esta agora e depois o board
+            // gravar a dele perderia uma das duas. Quem decide é a pessoa, lá no board.
+            if (Application.Current.Windows.OfType<TfsSprintWindow>()
+                    .Any(b => b.Backend == kind && b.HasPendingDescription(c.Id)))
+            {
+                w.SetStatus(AppStrings.Get("PostTask_EditPendingOnBoard", c.Id.ToString()), error: true);
+                return;
+            }
+
+            w.SetBusy(true);
+            w.SetStatus(AppStrings.Get("PostTask_Loading"));
+            try
+            {
+                var details = await src.LoadItemDetailsAsync(c.Id, "Task");
+                var original = details.DescriptionHtml ?? "";
+                var pt = new NXProject.Models.ProjectTask { TfsId = c.Id, Name = c.Title, Description = original };
+                var dlg = new TaskDescriptionEditWindow(pt, objectKind: "Task", source: src) { Owner = w };
+                w.SetStatus(AppStrings.Get("PostTask_UpdatedAt", w.Note.SnapshotAt.ToString("dd/MM HH:mm")));
+                if (dlg.ShowDialog() != true) return;
+                var html = pt.Description ?? "";
+                if (string.Equals(html, original, StringComparison.Ordinal)) return;
+
+                w.SetStatus(AppStrings.Get("PostTask_Saving"));
+                var opts = TfsConnectionStore.Load("NXProject.Community");
+                var (ok, message) = await NxBoardWriters.For(kind, opts, null, opts.GitProject)
+                    .SaveDescriptionAsync(c.Id, html);
+                if (!ok)
+                    w.SetStatus(AppStrings.Get("PostTask_SaveFailed", message), error: true);
+                else if (!string.IsNullOrWhiteSpace(message))
+                    w.SetStatus(AppStrings.Get("PostTask_SavedWithWarning", message), error: true);
+                else
+                    w.SetStatus(AppStrings.Get("PostTask_Saved", DateTime.Now.ToString("HH:mm")));
+            }
+            catch (Exception ex)
+            {
+                w.SetStatus(AppStrings.Get("PostTask_SaveFailed", ex.Message), error: true);
+            }
+            finally { w.SetBusy(false); }
+        }
+
         public static async Task OpenInBrowserAsync(PostTaskWindow w)
         {
             var (src, why) = SourceFor(w.Note);

@@ -102,6 +102,7 @@ internal static class Program
         ("Postite: posicao fora da tela volta para a area visivel", PostTaskFitsIntoVisibleArea),
         ("Postite: Feature/Story abreviadas nos primeiros nomes; nota antiga sem Feature/EPIC abre", PostTaskShortTitleAndOldFormat),
         ("Postite: toda chave de texto usada existe em pt-BR e en-US (senao a tela mostra o nome da chave)", PostTaskStringsExistInBothLanguages),
+        ("Descricao DevOps: conferencia ignora espacos/HTML e conta imagens (gravacao do board e do Postite)", DevOpsDescriptionSignalIgnoresMarkup),
         ("TaskBoard: colunas de estado na ordem canonica (desconhecido ao fim)", TaskboardStatesAreOrderedCanonically),
         ("Processos DevOps: estados de Agile, Scrum e CMMI sao reconhecidos", DevOpsProcessStatesAreRecognized),
         ("Idioma: mensagem de servico sai em PT ou EN conforme o idioma do app", ServiceMessagesFollowLanguage),
@@ -4089,6 +4090,19 @@ internal static class Program
     /// build: o AppStrings devolve o proprio nome da chave, e a v1.2.0.30 saiu com o menu dos
     /// Postites mostrando "PostTask_HideAll" no lugar do texto.
     /// </summary>
+    /// <summary>
+    /// A conferencia do que o DevOps gravou compara TEXTO e QUANTIDADE de imagens: o servidor
+    /// reescreve o HTML, e comparar o HTML inteiro daria alarme falso a cada gravacao.
+    /// </summary>
+    private static void DevOpsDescriptionSignalIgnoresMarkup()
+    {
+        var sent = DevOpsDescriptionWriter.HtmlSignal("<div>Ajustar  o <b>import</b></div><img src=\"a.png\">");
+        var got = DevOpsDescriptionWriter.HtmlSignal("<p>Ajustar o import</p>\n<IMG src=\"https://x/a.png\" />");
+        AssertEqual(sent.Text, got.Text, "Mesmo texto com HTML e espacos diferentes nao e diferenca.");
+        AssertEqual(1, got.Images, "Imagem conta mesmo com tag maiuscula.");
+        AssertEqual(0, DevOpsDescriptionWriter.HtmlSignal(null).Images, "Sem HTML, nenhuma imagem.");
+    }
+
     private static void PostTaskStringsExistInBothLanguages()
     {
         static string? FindUp(string rel)

@@ -62,6 +62,13 @@ namespace NXProject.Services
         /// não permite apagar, que é o caso do GitHub sem permissão de administrador.
         /// </summary>
         Task<(bool Ok, string Message)> DeleteAsync(int id);
+
+        /// <summary>
+        /// Grava SÓ a descrição (HTML) do item, na hora. Existe para o Postite editar a descrição
+        /// sem abrir o TaskBoard; o board continua gravando a dele pela fila do Salvar. Ok = gravou;
+        /// Message junta os avisos (gravou com ressalva) ou o motivo da falha.
+        /// </summary>
+        Task<(bool Ok, string Message)> SaveDescriptionAsync(int id, string html);
     }
 
     /// <summary>Gravador do Azure DevOps.</summary>
@@ -109,6 +116,12 @@ namespace NXProject.Services
 
         public Task<(bool Ok, string Message)> DeleteAsync(int id)
             => TfsImportService.TryDeleteWorkItemAsync(_options, id);
+
+        public async Task<(bool Ok, string Message)> SaveDescriptionAsync(int id, string html)
+        {
+            var r = await DevOpsDescriptionWriter.SaveAsync(_options, id, html);
+            return (r.Ok, string.Join(Environment.NewLine, r.Problems));
+        }
     }
 
     /// <summary>Gravador do GitProject (GitHub Projects).</summary>
@@ -231,6 +244,15 @@ namespace NXProject.Services
             catch (Exception ex) { return ex.Message; }
         }
 
+        /// <summary>A descrição vai pelo mesmo caminho da fila do board (corpo da issue).</summary>
+        public async Task<(bool Ok, string Message)> SaveDescriptionAsync(int id, string html)
+        {
+            var pending = new LocalBoardWriter.Pending();
+            pending.Descriptions[id] = html;
+            var r = await GitProjectBoardWriter.ApplyAsync(_options, pending, null);
+            return (r.Applied > 0 && r.Problems.Count == 0, string.Join(Environment.NewLine, r.Problems));
+        }
+
         /// <summary>A sprint do GitProject é o título da iteração, não um caminho.</summary>
         private static string UltimoSegmento(string? caminho)
         {
@@ -275,6 +297,14 @@ namespace NXProject.Services
             => Task.FromResult((false, NxText.T(
                 "Exclua a atividade no próprio cronograma.",
                 "Delete the activity in the schedule itself.")));
+
+        public Task<(bool Ok, string Message)> SaveDescriptionAsync(int id, string html)
+        {
+            var pending = new LocalBoardWriter.Pending();
+            pending.Descriptions[id] = html;
+            var r = LocalBoardWriter.Apply(_project, pending);
+            return Task.FromResult((r.Applied > 0 && r.Problems.Count == 0, string.Join(Environment.NewLine, r.Problems)));
+        }
     }
 
     /// <summary>

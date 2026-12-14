@@ -1094,6 +1094,12 @@ namespace NXProject.Views
         private (int Id, string IterationPath)? _pendingFocus;
 
         /// <summary>
+        /// A Task tem descrição alterada esperando o Salvar? O Postite pergunta antes de editar
+        /// a descrição por fora: gravar a dele e depois o board gravar a sua seria perder uma das duas.
+        /// </summary>
+        internal bool HasPendingDescription(int id) => _descPending.ContainsKey(id);
+
+        /// <summary>
         /// 🎯 do Postite: traz o card da Task para a tela e destaca. Usa o mesmo caminho do
         /// "Mostrar no board" (carrega a sprint da Task e afrouxa, com confirmação, os filtros que a
         /// escondem) — não fura o recorte por conta própria.
@@ -1112,14 +1118,14 @@ namespace NXProject.Views
             for (var i = 0; i < 50 && _renderBusy; i++) await Task.Delay(100);
             await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
 
-            if (FindCardBorder(BoardHost, taskId) is not { } card)
+            if (FindCardBorder(BoardHost, taskId) is { } card)
             {
-                StatusText.Text = AppStrings.Get("PostTask_CardCollapsed", taskId.ToString());
-                return;
+                card.BringIntoView();
+                HighlightCard(card);
+                StatusText.Text = AppStrings.Get("PostTask_CardHighlighted", taskId.ToString());
             }
-            card.BringIntoView();
-            HighlightCard(card);
-            StatusText.Text = AppStrings.Get("PostTask_CardHighlighted", taskId.ToString());
+            else
+                StatusText.Text = AppStrings.Get("PostTask_CardCollapsed", taskId.ToString());
         }
 
         /// <summary>O Border do card da Task (BuildCard guarda o id no Tag).</summary>
@@ -2523,38 +2529,7 @@ namespace NXProject.Views
         /// imagens. O servidor reescreve o HTML (normaliza tags), entao comparar o HTML inteiro
         /// daria alarme falso; o que importa e nao ter perdido texto nem imagem.
         /// </summary>
-        private static (string Text, int Images) HtmlSignal(string? html)
-        {
-            var text = TfsImportService.ToPlainTextPublic(html ?? "");
-            var imgs = System.Text.RegularExpressions.Regex.Matches(
-                html ?? "", "<img", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Count;
-            return (System.Text.RegularExpressions.Regex.Replace(text, @"\s+", " ").Trim(), imgs);
-        }
-
-        /// <summary>
-        /// Le a descricao de volta depois de gravar. O DevOps higieniza o HTML e pode DESCARTAR a
-        /// imagem colada (data:) devolvendo sucesso assim mesmo — sem conferir, sumia calada.
-        /// Devolve null quando esta tudo la, ou a mensagem para a lista de falhas.
-        /// </summary>
-        private async Task<string?> VerifySavedDescriptionAsync(int id, string sentHtml)
-        {
-            try
-            {
-                var saved = await TfsImportService.LoadWorkItemDescriptionHtmlAsync(_options, id);
-                var sent = HtmlSignal(sentHtml);
-                var got = HtmlSignal(saved);
-                if (got.Images < sent.Images)
-                    return $"#{id} (descr): o texto foi gravado, mas o DevOps descartou "
-                         + $"{sent.Images - got.Images} imagem(ns). Imagem colada na descricao precisa ir como anexo.";
-                if (!string.Equals(sent.Text, got.Text, StringComparison.Ordinal))
-                    return $"#{id} (descr): o que ficou gravado no DevOps ficou diferente do enviado.";
-                return null;
-            }
-            catch (Exception ex)
-            {
-                return $"#{id} (descr): gravou, mas nao deu para conferir depois: {ex.Message}";
-            }
-        }
+        private static (string Text, int Images) HtmlSignal(string? html) => DevOpsDescriptionWriter.HtmlSignal(html);
 
         private int PendingCount()
         {
@@ -3132,39 +3107,16 @@ namespace NXProject.Views
 
             // 3) Descrição (grava direto no TFS; 403 = sem permissão).
             Phase("Sprint_PhFields");
+            // O roteiro (imagem colada vira anexo, confere o gravado, limpa anexo orfao) mora no
+            // DevOpsDescriptionWriter: e o mesmo que o Postite usa ao editar sem abrir o board.
             foreach (var kv in _descPending.ToList())
             {
-                // Descricao que estava la antes: serve para achar imagem que o usuario TIROU do
-                // texto e cujo anexo ficaria orfao na Task.
-                var oldHtml = "";
-                try { oldHtml = await TfsImportService.LoadWorkItemDescriptionHtmlAsync(_options, kv.Key); }
-                catch { /* sem a anterior, so nao da para limpar orfao */ }
-                // Imagem colada vai embutida como "data:" e o DevOps DESCARTA esse src ao gravar.
-                // Sobe cada uma como anexo e deixa a tag apontando para a URL, igual a tela dele.
-                var html = kv.Value;
-                try
-                {
-                    html = await TfsAttachmentService.InlineImagesToAttachmentsAsync(
-                        _options, kv.Key, html, TfsAttachmentService.InlineImageDescriptionPrefix);
-                }
-                catch (Exception ex) { fails.Add($"#{kv.Key} (imagem da descricao): {ex.Message}"); }
-                var (success, msg) = await TfsImportService.SetWorkItemDescriptionAsync(_options, kv.Key, html);
-                if (!success) { fails.Add($"#{kv.Key} (descr): {msg}"); continue; }
-                // Gravou: sai da fila e conta como ok. Mas confere o que chegou do outro lado —
-                // se o DevOps comeu a imagem, o usuario fica sabendo em vez de descobrir depois.
+                var r = await DevOpsDescriptionWriter.SaveAsync(_options, kv.Key, kv.Value);
+                fails.AddRange(r.Problems);
+                if (!r.Ok) continue;
                 _descPending.Remove(kv.Key);
                 ok++;
-                if (await VerifySavedDescriptionAsync(kv.Key, html) is { } warn) fails.Add(warn);
-
-                // Imagem tirada da descricao: apaga o anexo que ficou sem uso (e so ele).
-                try
-                {
-                    var used = (await TfsImportService.GetWorkItemCommentsAsync(_options, kv.Key)).Select(c => c.Html);
-                    var gone = await TfsAttachmentService.CleanupUnusedDescriptionImagesAsync(
-                        _options, kv.Key, oldHtml, html, used);
-                    foreach (var g in gone) _removedAttachmentUrls.Add(g.Url);
-                }
-                catch { /* limpeza de orfao e conveniencia: nunca derruba a gravacao */ }
+                foreach (var url in r.RemovedAttachmentUrls) _removedAttachmentUrls.Add(url);
             }
 
             // 3a) Exclusao de anexo: ate 3 tentativas. Se falhar, o anexo VOLTA para o card — sumir

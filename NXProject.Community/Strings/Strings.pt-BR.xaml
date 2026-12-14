@@ -3235,6 +3235,13 @@ Os campos são criados no projeto, não nas issues, e podem ser removidos pela t
     <sys:String x:Key="PostTask_NotConfigured">A conexão deste destino não está configurada.</sys:String>
     <sys:String x:Key="PostTask_BoardButton">📌</sys:String>
     <sys:String x:Key="PostTask_OpenBoardTip">Abrir no TaskBoard e destacar o card</sys:String>
+    <sys:String x:Key="PostTask_EditTip">Editar a descrição da Task (grava direto no servidor, sem abrir o NXProject)</sys:String>
+    <sys:String x:Key="PostTask_EditPendingOnBoard">A Task #{0} tem descrição alterada no TaskBoard e ainda não salva. Salve ou reverta lá antes de editar pelo Postite.</sys:String>
+    <sys:String x:Key="PostTask_Loading">carregando a descrição...</sys:String>
+    <sys:String x:Key="PostTask_Saving">gravando a descrição...</sys:String>
+    <sys:String x:Key="PostTask_Saved">descrição gravada às {0}</sys:String>
+    <sys:String x:Key="PostTask_SavedWithWarning">Gravou, com aviso: {0}</sys:String>
+    <sys:String x:Key="PostTask_SaveFailed">Não gravou: {0}</sys:String>
     <sys:String x:Key="PostTask_BoardNotOpened">Não deu para abrir o TaskBoard deste destino (conexão configurada?).</sys:String>
     <sys:String x:Key="PostTask_CardHighlighted">Task #{0} destacada no board.</sys:String>
     <sys:String x:Key="PostTask_CardCollapsed">Task #{0} está no board, mas dentro de uma linha recolhida — expanda a pessoa ou o nó.</sys:String>

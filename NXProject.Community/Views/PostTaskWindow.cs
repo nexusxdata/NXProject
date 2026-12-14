@@ -51,6 +51,7 @@ namespace NXProject.Views
         private readonly Button _refreshButton;
         private readonly Button _openButton;
         private readonly Button _boardButton;
+        private readonly Button _editButton;
 
         // Arrastar e redimensionar disparam dezenas de eventos: grava uma vez, quando parar.
         private readonly DispatcherTimer _saveTimer = new() { Interval = TimeSpan.FromMilliseconds(600) };
@@ -75,6 +76,7 @@ namespace NXProject.Views
             _pinButton = HeaderButton("📌", "");
             var colorButton = HeaderButton("🎨", AppStrings.Get("PostTask_ColorTip"));
             _boardButton = HeaderButton("🎯", AppStrings.Get("PostTask_OpenBoardTip"));
+            _editButton = HeaderButton("✎", AppStrings.Get("PostTask_EditTip"));
             _openButton = HeaderButton("↗", AppStrings.Get("PostTask_OpenTip"));
             var closeButton = HeaderButton("✕", AppStrings.Get("PostTask_UnpinTip"));
 
@@ -85,6 +87,9 @@ namespace NXProject.Views
                 _refreshButton.IsEnabled = false;
                 _refreshButton.ToolTip = AppStrings.Get("PostTask_LocalRefreshTip");
                 _openButton.Visibility = Visibility.Collapsed;
+                // Editar exige gravar no cronograma, que a nota não tem aberto.
+                _editButton.IsEnabled = false;
+                _editButton.ToolTip = AppStrings.Get("PostTask_LocalRefreshTip");
             }
 
             _refreshButton.Click += async (_, _) => await PostTasks.RefreshAsync(this);
@@ -92,10 +97,11 @@ namespace NXProject.Views
             colorButton.Click += (_, _) => ShowColorMenu(colorButton);
             _openButton.Click += async (_, _) => await PostTasks.OpenInBrowserAsync(this);
             _boardButton.Click += async (_, _) => await PostTasks.OpenInTaskBoardAsync(this);
+            _editButton.Click += async (_, _) => await PostTasks.EditDescriptionAsync(this);
             closeButton.Click += (_, _) => Close();
 
             var buttons = new StackPanel { Orientation = Orientation.Horizontal };
-            foreach (var b in new[] { _refreshButton, _pinButton, colorButton, _boardButton, _openButton, closeButton })
+            foreach (var b in new[] { _refreshButton, _pinButton, colorButton, _editButton, _boardButton, _openButton, closeButton })
                 buttons.Children.Add(b);
             var headerDock = new DockPanel { LastChildFill = false };
             DockPanel.SetDock(buttons, Dock.Right);
