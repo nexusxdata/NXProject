@@ -192,7 +192,15 @@ está abrindo mão de parte dessa liberdade de propósito — e o NXProject cont
 
 - **Gráfico de Gantt** interativo com zoom por dia, sprint ou período
 - **Dependências entre tarefas** (predecessoras), inclusive entre Stories de Epics diferentes
-- **TaskBoard** (visões Projeto & Story e Pessoa & Task): estado por arraste, Doing/Done, limite de WIP por pessoa e gravação em lote no DevOps
+- **TaskBoard** (visões Projeto & Story e Pessoa & Task): estado por arraste, Doing/Done, limite de WIP por pessoa e gravação em lote no DevOps. As colunas vêm dos estados do próprio servidor (processo do DevOps ou Status do GitHub Project), para a Task e para a Story
+- **Postite**: fixa um card do TaskBoard na área de trabalho do Windows, como uma nota fora do NXProject:
+  - o 📌 do card fixa; um novo clique retira
+  - caminho *Feature → Story* no topo, com o EPIC na dica
+  - selo de estado, com a cor da nota acompanhando o estado (New, Active, Closed), ou uma cor escolhida por você
+  - prioridade, horas e data alvo
+  - ↻ atualiza do servidor, ✎ edita e grava a descrição da Task sem abrir o NXProject, 🎯 leva ao card no TaskBoard
+  - as notas voltam quando o NXProject abre
+  - o NXProject pode ficar na bandeja, ao lado do relógio, enquanto se trabalha pelas notas
 - **Task Plan**: planilha Excel de decomposição da Story em Tasks, com aplicação no cronograma e sincronização de volta
 - **Alocação de recursos**: visão de carga por pessoa e período
 - **Mapa de Alocação do Projeto**: distribuição por pessoa, projeto e mês, com apontamento de horas

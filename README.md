@@ -198,7 +198,15 @@ that trades away part of this freedom on purpose — and NXProject keeps working
 
 - **Interactive Gantt chart** with zoom by day, sprint, or custom period
 - **Task dependencies** (predecessors), including across Stories from different Epics
-- **TaskBoard** (Project & Story and Person & Task views): drag-to-change state, Doing/Done, WIP limit per person and batched write-back to DevOps
+- **TaskBoard** (Project & Story and Person & Task views): drag-to-change state, Doing/Done, WIP limit per person and batched write-back to DevOps. Columns come from the server's own states (DevOps process or GitHub Project Status), for both Task and Story
+- **Post-Task**: pin a TaskBoard card to the Windows desktop as a note, outside NXProject:
+  - 📌 on the card pins it; click again to remove it
+  - *Feature → Story* path on top, with the EPIC as a hint
+  - state badge, with the note color following the state (New, Active, Closed), or a color of your choice
+  - priority, hours and target date
+  - ↻ refreshes from the server, ✎ edits and saves the Task description without opening NXProject, 🎯 jumps to the card on the TaskBoard
+  - notes come back when NXProject starts
+  - NXProject can stay in the tray next to the clock while you work from the notes
 - **Task Plan**: Excel sheet that breaks a Story down into Tasks, applies them to the schedule and syncs back
 - **Resource allocation**: workload view per person and period
 - **Project Allocation Map**: distribution per person, project and month, with time reporting
