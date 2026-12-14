@@ -3206,6 +3206,7 @@ Os campos são criados no projeto, não nas issues, e podem ser removidos pela t
     <sys:String x:Key="PostTask_MenuTip">Abre o card como Postite: uma nota fixada na área de trabalho, fora do NXProject. É só leitura e volta sozinho quando o NXProject abre.</sys:String>
     <sys:String x:Key="PostTask_RefreshTip">Atualizar do servidor</sys:String>
     <sys:String x:Key="PostTask_LocalRefreshTip">Projeto Local: o Postite é atualizado quando o TaskBoard do projeto estiver aberto.</sys:String>
+    <sys:String x:Key="PostTask_DragTip">Arraste por aqui (ou pelo corpo da nota) para mover o Postite</sys:String>
     <sys:String x:Key="PostTask_ColorTip">Escolher a cor</sys:String>
     <sys:String x:Key="PostTask_Color_Auto">Automática (pelo estado)</sys:String>
     <sys:String x:Key="PostTask_Color_AutoTip">Azul = New, Amarelo = Active, Verde = Closed, Cinza = outros. Muda sozinha quando a Task anda.</sys:String>

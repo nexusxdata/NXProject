@@ -40,7 +40,8 @@ namespace NXProject.Views
 
         public PostTask Note { get; }
 
-        private readonly Border _header = new() { Padding = new Thickness(6, 3, 2, 3) };
+        // Mãozinha na faixa: sem ela não dava para saber por onde pegar a nota.
+        private readonly Border _header = new() { Padding = new Thickness(4, 5, 2, 5), Cursor = Cursors.Hand };
         private readonly StackPanel _body = new() { Margin = new Thickness(10, 6, 10, 4) };
         private readonly TextBlock _footer = new()
         {
@@ -107,16 +108,17 @@ namespace NXProject.Views
             DockPanel.SetDock(buttons, Dock.Right);
             headerDock.Children.Add(buttons);
             _header.Child = headerDock;
-            _header.MouseLeftButtonDown += (_, e) =>
-            {
-                if (e.ButtonState == MouseButtonState.Pressed && e.OriginalSource is not Button) DragMove();
-            };
+            _header.MouseLeftButtonDown += StartDrag;
+            _header.ToolTip = AppStrings.Get("PostTask_DragTip");
 
             var grid = new Grid();
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _body };
+            // O corpo também arrasta: a faixa de cima é estreita e quase toda ocupada por botões.
+            scroll.PreviewMouseLeftButtonDown += StartDrag;
+            scroll.Cursor = Cursors.Hand;
             Grid.SetRow(_header, 0); Grid.SetRow(scroll, 1); Grid.SetRow(_footer, 2);
             grid.Children.Add(_header); grid.Children.Add(scroll); grid.Children.Add(_footer);
             Content = grid;
@@ -139,6 +141,25 @@ namespace NXProject.Views
         }
 
         private void RestartSave() { _saveTimer.Stop(); _saveTimer.Start(); }
+
+        /// <summary>
+        /// Arrasta a nota, menos quando o clique é num botão, no #id (copia) ou na barra de
+        /// rolagem — esses continuam fazendo o que fazem.
+        /// </summary>
+        private const string CopyIdName = "CopyId";
+
+        private void StartDrag(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ButtonState != MouseButtonState.Pressed) return;
+            for (var d = e.OriginalSource as DependencyObject; d != null && !ReferenceEquals(d, sender);
+                 d = d is Visual || d is System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d))
+            {
+                if (d is System.Windows.Controls.Primitives.ButtonBase or System.Windows.Controls.Primitives.ScrollBar) return;
+                if (d is FrameworkElement { Name: CopyIdName }) return;
+            }
+            try { DragMove(); e.Handled = true; }
+            catch (InvalidOperationException) { /* botão já solto: não há o que arrastar */ }
+        }
 
         private static Button HeaderButton(string glyph, string tip) => new()
         {
@@ -250,6 +271,13 @@ namespace NXProject.Views
                 foreach (var old in dock.Children.OfType<FrameworkElement>().Where(x => x.Tag as string == "id").ToList())
                     dock.Children.Remove(old);
                 var left = new StackPanel { Orientation = Orientation.Horizontal, Tag = "id", VerticalAlignment = VerticalAlignment.Center };
+                // Pega visível: os botões também mostram a mãozinha, então a faixa precisa de um sinal próprio.
+                left.Children.Add(new TextBlock
+                {
+                    Text = "⋮⋮", FontSize = 12, FontWeight = FontWeights.Bold, Foreground = Brushes.DimGray,
+                    Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = AppStrings.Get("PostTask_DragTip")
+                });
                 if (c.Priority > 0)
                     left.Children.Add(new Border
                     {
@@ -268,7 +296,7 @@ namespace NXProject.Views
                     });
                 var id = new TextBlock
                 {
-                    Text = $"#{c.Id}", FontSize = 11, Foreground = Brushes.DimGray,
+                    Name = CopyIdName, Text = $"#{c.Id}", FontSize = 11, Foreground = Brushes.DimGray,
                     Cursor = Cursors.Hand, ToolTip = AppStrings.Get("Sprint_CopyIdTip"), VerticalAlignment = VerticalAlignment.Center
                 };
                 // Mesmo gesto do card: o id é o que se leva para fora (conversa, commit, query).
