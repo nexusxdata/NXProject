@@ -3204,6 +3204,10 @@ Os campos são criados no projeto, não nas issues, e podem ser removidos pela t
     <sys:String x:Key="PostTask_Menu">📌 Postite: fixar na área de trabalho</sys:String>
     <sys:String x:Key="PostTask_MenuShow">📌 Mostrar o Postite</sys:String>
     <sys:String x:Key="PostTask_CardUnpinTip">Postite fixado na área de trabalho. Clique para retirar.</sys:String>
+    <sys:String x:Key="Inst_Message">O NXProject já está aberto neste computador (pode estar minimizado ou na bandeja, perto do relógio).&#10;&#10;Mostrar o que já está aberto, ou abrir outro NXProject para trabalhar com outro projeto?</sys:String>
+    <sys:String x:Key="Inst_Show">Mostrar o aberto</sys:String>
+    <sys:String x:Key="Inst_OpenAnother">Abrir outro NXProject</sys:String>
+    <sys:String x:Key="PostTask_SecondaryInstance">Este é um segundo NXProject aberto. Os Postites ficam com o NXProject aberto primeiro: fixe o card por ele.</sys:String>
     <sys:String x:Key="PostTask_MenuTip">Abre o card como Postite: uma nota fixada na área de trabalho, fora do NXProject. É só leitura e volta sozinho quando o NXProject abre.</sys:String>
     <sys:String x:Key="PostTask_RefreshTip">Atualizar do servidor</sys:String>
     <sys:String x:Key="PostTask_LocalRefreshTip">Projeto Local: o Postite é atualizado quando o TaskBoard do projeto estiver aberto.</sys:String>

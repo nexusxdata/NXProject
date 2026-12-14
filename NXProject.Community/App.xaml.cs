@@ -197,6 +197,25 @@ namespace NXProject
 
             LanguageService.Apply(lang);
 
+            // NXProject já aberto (até escondido na bandeja): pergunta antes de abrir outro.
+            // Só na abertura normal — as telas chamadas pelo Setup (--setup, --conexao) abrem
+            // ao lado do NXProject de propósito.
+            if (!abrirCampos && !abrirConexao)
+            {
+                // A pergunta é uma janela: sem isto, fechá-la seria "a última janela" e o WPF
+                // encerraria antes de abrir o cronograma; e ela viraria a MainWindow do app.
+                var modo = ShutdownMode;
+                ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                var escolha = NxSingleInstance.Check(() => NXProject.Views.PostTasks.RestoreFromTray());
+                MainWindow = null;
+                ShutdownMode = modo;
+                if (escolha == NxSingleInstance.Choice.ShowExisting)
+                {
+                    // Nada foi carregado ainda (cronograma, Postites): sair direto é seguro, e
+                    // evita o StartupUri abrir a janela no meio do encerramento.
+                    Environment.Exit(0);
+                }
+            }
         }
     }
 }

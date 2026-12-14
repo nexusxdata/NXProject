@@ -61,6 +61,9 @@ namespace NXProject.Views
         /// <summary>Reabre as notas da sessão anterior. Uma vez por processo (o app pode ter várias janelas principais).</summary>
         public static void RestoreOnce()
         {
+            // Segunda cópia aberta de propósito: os Postites são da principal. Restaurar aqui
+            // poria cada nota duas vezes na tela, e as duas cópias gravariam o mesmo arquivo.
+            if (NxSingleInstance.IsSecondary) return;
             if (_restored) return;
             _restored = true;
             foreach (var n in Notes.ToList())
@@ -74,6 +77,12 @@ namespace NXProject.Views
         /// <summary>Fixa o card. Já fixado: atualiza o retrato e traz a nota para a frente.</summary>
         public static void Pin(NxBackendKind kind, PostTaskContent content)
         {
+            if (NxSingleInstance.IsSecondary)
+            {
+                MessageBox.Show(AppStrings.Get("PostTask_SecondaryInstance"), "NXProject",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
             _shuttingDown = false;
             var key = PostTaskStore.KeyOf(kind.ToString(), content.Id);
             if (_open.TryGetValue(key, out var w))
@@ -186,8 +195,11 @@ namespace NXProject.Views
             HideApp();
         }
 
-        /// <summary>Volta pelo ícone: o ícone forçado sai junto (o da opção permanente fica).</summary>
-        private static void RestoreFromTray()
+        /// <summary>
+        /// Volta pelo ícone (ou porque o NXProject foi aberto de novo e a pessoa pediu para mostrar
+        /// o que já estava aberto): o ícone forçado sai junto (o da opção permanente fica).
+        /// </summary>
+        internal static void RestoreFromTray()
         {
             ShowApp();
             if (!_forcedTray) return;
@@ -211,7 +223,8 @@ namespace NXProject.Views
             _hiddenApp = new List<Window>();
             foreach (var x in back) x.Show();
             var all = Application.Current.Windows.OfType<Window>().Where(x => x is not PostTaskWindow && x.IsVisible).ToList();
-            foreach (var x in all) if (x.WindowState == WindowState.Minimized) x.WindowState = WindowState.Normal;
+            // RestoreWindow volta ao estado de antes de minimizar: quem estava maximizado volta maximizado.
+            foreach (var x in all) if (x.WindowState == WindowState.Minimized) SystemCommands.RestoreWindow(x);
             (all.FirstOrDefault(x => x is CommunityMainWindow) ?? all.FirstOrDefault())?.Activate();
         }
 

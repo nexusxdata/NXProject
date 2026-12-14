@@ -3206,6 +3206,10 @@ Fields are created on the project, not on the issues, and can be removed from Gi
     <sys:String x:Key="PostTask_Menu">📌 Post-Task: pin to desktop</sys:String>
     <sys:String x:Key="PostTask_MenuShow">📌 Show the Post-Task</sys:String>
     <sys:String x:Key="PostTask_CardUnpinTip">Post-Task pinned to the desktop. Click to remove it.</sys:String>
+    <sys:String x:Key="Inst_Message">NXProject is already open on this computer (it may be minimized or in the tray, near the clock).&#10;&#10;Show the one already open, or open another NXProject to work on another project?</sys:String>
+    <sys:String x:Key="Inst_Show">Show the open one</sys:String>
+    <sys:String x:Key="Inst_OpenAnother">Open another NXProject</sys:String>
+    <sys:String x:Key="PostTask_SecondaryInstance">This is a second NXProject window. Post-Tasks belong to the NXProject opened first: pin the card from there.</sys:String>
     <sys:String x:Key="PostTask_MenuTip">Opens the card as a Post-Task: a note pinned to the desktop, outside NXProject. It is read-only and comes back when NXProject starts.</sys:String>
     <sys:String x:Key="PostTask_RefreshTip">Refresh from the server</sys:String>
     <sys:String x:Key="PostTask_LocalRefreshTip">Local Project: the Post-Task is refreshed while the project's TaskBoard is open.</sys:String>
