@@ -256,16 +256,9 @@
                     </DockPanel>
                 </Border>
             </Popup>
-            <!-- "Editar Cards" com o menu dos Postites embaixo: o mesmo empilhado da Visao, para
-                 caber na altura da barra sem tomar mais largura. -->
-            <StackPanel Orientation="Vertical" VerticalAlignment="Center" Margin="14,0,0,0">
-                <CheckBox x:Name="EditModeCheck" Click="OnFilterChanged"
-                          Content="{DynamicResource Sprint_EditMode}" ToolTip="{DynamicResource Sprint_EditModeTip}"/>
-                <!-- Postites: ocultar/mostrar todos, desafixar todos e NXProject na bandeja. -->
-                <Button x:Name="PostTaskButton" HorizontalAlignment="Left" Padding="4,0" Margin="0,2,0,0"
-                        FontSize="11" Click="OnPostTaskMenuClick"
-                        Content="{DynamicResource PostTask_BoardButton}" ToolTip="{DynamicResource PostTask_BoardButtonTip}"/>
-            </StackPanel>
+            <CheckBox x:Name="EditModeCheck" VerticalAlignment="Center"
+                      Margin="14,0,0,0" Click="OnFilterChanged"
+                      Content="{DynamicResource Sprint_EditMode}" ToolTip="{DynamicResource Sprint_EditModeTip}"/>
             <!-- Recorte por sprint mais recente de cada pessoa. Marcar RECARREGA o board com
                  todas as sprints: so assim da para saber qual e a ultima de cada um. -->
             <CheckBox x:Name="LastSprintPerPersonCheck" VerticalAlignment="Center" Margin="14,0,0,0"
@@ -274,6 +267,11 @@
                       ToolTip="{DynamicResource Sprint_LastSprintPerPersonTip}"/>
             <Button x:Name="ColorsButton" VerticalAlignment="Center" Padding="6,2" Margin="14,0,0,0"
                     Click="OnColorsClick" Content="🎨" ToolTip="{DynamicResource Sprint_Colors}"/>
+            <!-- Postites: ocultar/mostrar todos, desafixar todos e NXProject na bandeja. So o
+                 icone, como o 🎨 e o ⚙ ao lado; o nome fica no hint. -->
+            <Button x:Name="PostTaskButton" VerticalAlignment="Center" Padding="6,2" Margin="6,0,0,0"
+                    Click="OnPostTaskMenuClick"
+                    Content="{DynamicResource PostTask_BoardButton}" ToolTip="{DynamicResource PostTask_BoardButtonTip}"/>
             <ToggleButton x:Name="ConfigToggle" VerticalAlignment="Center" Padding="6,2" Margin="10,0,0,0"
                           Content="⚙" ToolTip="{DynamicResource Sprint_Config}"/>
             <!-- So aparece quando o "Mostrar no board" afrouxou filtros/sprint nesta sessao.
