@@ -98,6 +98,9 @@ internal static class Program
         ("WIQL: clausulas do editor voltam para o mesmo WIQL", WiqlModelRoundTripsClauses),
         ("WIQL: WHERE com parenteses nao vira editor visual", WiqlModelRefusesParentheses),
         ("Prioridade: faixa central (config/descoberta) clampa e cicla corretamente", TaskPriorityRangeResolvesAndClamps),
+        ("Postite: grava cifrado (sem nome em claro), volta igual, um item = uma nota; preferencias sobrevivem", PostTaskStoreRoundTripsEncrypted),
+        ("Postite: posicao fora da tela volta para a area visivel", PostTaskFitsIntoVisibleArea),
+        ("Postite: Feature/Story abreviadas nos primeiros nomes; nota antiga sem Feature/EPIC abre", PostTaskShortTitleAndOldFormat),
         ("TaskBoard: colunas de estado na ordem canonica (desconhecido ao fim)", TaskboardStatesAreOrderedCanonically),
         ("Processos DevOps: estados de Agile, Scrum e CMMI sao reconhecidos", DevOpsProcessStatesAreRecognized),
         ("Idioma: mensagem de servico sai em PT ou EN conforme o idioma do app", ServiceMessagesFollowLanguage),
@@ -2482,6 +2485,72 @@ internal static class Program
             TfsImportService.CheckStoryStateAlert("Closed", new[] { "New" }).ToString(),
 
             "Story encerrada nao entra na checagem (o alerta e so de New/Active).");
+    }
+
+    /// <summary>
+    /// A nota guarda o nome do responsavel: em disco ela tem que estar cifrada (regra de dado de
+    /// pessoa), voltar igual, e o mesmo item em dois destinos sao duas notas — no mesmo destino, uma.
+    /// </summary>
+    private static void PostTaskStoreRoundTripsEncrypted()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "nx-posttask-" + Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "desk-notes.dat");
+        try
+        {
+            var content = new PostTaskContent(42, @"Proj\Sprint 7", "Ajustar import", "Active",
+                "Fulana Pessoa Teste <fulana@x.com>", 2, 8, null, new DateTime(2026, 12, 20), "Story X");
+            var a = new PostTask { Backend = "AzureDevOps", Content = content, Left = 100, Top = 50, Color = "Pink", Topmost = true };
+            var dup = new PostTask { Backend = "AzureDevOps", Content = content with { Title = "mais nova" } };
+            var git = new PostTask { Backend = "GitProject", Content = content };
+            PostTaskStore.Save(new[] { a, dup, git }, path);
+
+            var raw = File.ReadAllText(path);
+            AssertTrue(!raw.Contains("Fulana") && !raw.Contains("Ajustar"), "Arquivo da nota nao pode ter nome nem titulo em claro.");
+
+            var back = PostTaskStore.Load(path);
+            AssertEqual(2, back.Count, "Mesmo item no mesmo destino vira uma nota so; outro destino e outra nota.");
+            var dev = back.Single(n => n.Backend == "AzureDevOps");
+            AssertEqual("mais nova", dev.Content.Title, "Repetida: fica a ultima gravada.");
+            AssertEqual(2, dev.Content.Priority, "Prioridade volta igual.");
+            AssertTrue(back.Any(n => n.Backend == "GitProject" && n.Content == content), "Retrato volta igual (record).");
+
+            File.WriteAllText(path, "lixo que nao decifra");
+            AssertEqual(0, PostTaskStore.Load(path).Count, "Arquivo ilegivel vira 'sem notas', nunca erro.");
+
+            PostTaskStore.Save(Array.Empty<PostTask>(), path);
+            AssertTrue(!File.Exists(path), "Sem notas, o arquivo some.");
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    private static void PostTaskShortTitleAndOldFormat()
+    {
+        AssertEqual("Entrega 1", PostTaskStore.ShortTitle("Entrega 1"), "Titulo curto fica inteiro, sem reticencias.");
+        AssertEqual("Importar backlog do…", PostTaskStore.ShortTitle("Importar backlog do DevOps com rank"), "So os primeiros nomes, com reticencias.");
+        AssertEqual("Paralelepipedoextraordinar…", PostTaskStore.ShortTitle("Paralelepipedoextraordinariamente comprido"), "Palavra enorme e cortada no limite.");
+        AssertEqual("", PostTaskStore.ShortTitle(null), "Sem titulo, nada.");
+
+        // Postite gravado antes de existirem Feature/EPIC no retrato: abre, com os dois vazios.
+        var antigo = """{"Backend":"AzureDevOps","Content":{"Id":7,"IterationPath":"","Title":"T","State":"New","AssignedTo":"","Priority":1,"EstimateHours":null,"CompletedHours":null,"FinishDate":null,"StoryTitle":"S"}}""";
+        var n = System.Text.Json.JsonSerializer.Deserialize<PostTask>(antigo)!;
+        AssertEqual("S", n.Content.StoryTitle, "Story do formato antigo volta.");
+        AssertEqual("", n.Content.FeatureTitle ?? "(null)", "Feature ausente vira vazio, nao nulo.");
+        AssertEqual("", n.Content.EpicTitle ?? "(null)", "EPIC ausente vira vazio, nao nulo.");
+    }
+
+    private static void PostTaskFitsIntoVisibleArea()
+    {
+        var areas = new List<(double, double, double, double)> { (0, 0, 1920, 1040), (-1920, 0, 3840, 1080) };
+        var kept = PostTaskStore.FitInto(-1500, 200, 270, 180, areas);
+        AssertEqual(-1500, kept.Left, "No segundo monitor e visivel: fica onde estava.");
+        AssertEqual(200, kept.Top, "No segundo monitor e visivel: fica onde estava (topo).");
+
+        var lost = PostTaskStore.FitInto(5000, 3000, 270, 180, areas);
+        AssertEqual(1920 - 270 - 24, lost.Left, "Monitor desconectado: volta ao canto superior direito da area principal.");
+        AssertEqual(24, lost.Top, "Monitor desconectado: volta ao topo da area principal.");
+
+        var fresh = PostTaskStore.FitInto(null, null, 270, 180, areas);
+        AssertEqual(24, fresh.Top, "Nota nova (sem posicao) nasce na area principal.");
     }
 
     private static void TaskPriorityRangeResolvesAndClamps()

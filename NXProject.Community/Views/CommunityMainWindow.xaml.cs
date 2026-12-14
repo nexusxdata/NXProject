@@ -305,6 +305,7 @@ namespace NXProject.Views
             Loaded += OnCommunityWindowLoaded;
             ContentRendered += (_, _) => BringMainWindowToFront();
             Closing += OnCommunityWindowClosing;
+            PostTasks.HookWindow(this); // minimizar com a bandeja ativa tira o NXProject da barra
             PreviewKeyDown += (_, e) =>
             {
                 if (e.Key == System.Windows.Input.Key.F &&
@@ -469,6 +470,11 @@ namespace NXProject.Views
         protected override void OnClosed(EventArgs e)
         {
             _isClosed = true;
+            // Última janela principal fechando: as notas fecham junto (continuam fixadas e voltam
+            // no próximo início). Janela sem dono mantém o processo vivo — sem isto, o NXProject
+            // ficaria rodando só por causa dos Postites.
+            if (!Application.Current.Windows.OfType<CommunityMainWindow>().Any(w => w != this && !w._isClosed))
+                NXProject.Views.PostTasks.CloseAllForShutdown();
             base.OnClosed(e);
         }
 
@@ -4447,6 +4453,12 @@ namespace NXProject.Views
                 {
                     if (_licenseAccepted || HasAcceptedLicense()) OpenTaskBoard(silent: true);
                 }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+            // Cards fixados na área de trabalho voltam onde estavam (uma vez por processo).
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (_licenseAccepted || HasAcceptedLicense()) NXProject.Views.PostTasks.RestoreOnce();
+            }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
 
             // Setup pediu para baixar a IA Local (LLaMA)? Abre o Gerenciar IA Local já baixando
             // (usa a pasta configurada nessa tela — mantém o path consistente). Após a licença.

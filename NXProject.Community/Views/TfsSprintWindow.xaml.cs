@@ -791,6 +791,19 @@ namespace NXProject.Views
                 ClosedDaysBox.Text = sd.ToString();
             }
             Loaded += async (_, _) => await LoadSprintsAsync();
+            // Abrir o TaskBoard também traz os Postites da sessão anterior (não duplica: a
+            // restauração acontece uma vez por processo, venha de onde vier).
+            Loaded += (_, _) => PostTasks.RestoreOnce();
+            PostTasks.HookWindow(this);
+        }
+
+        /// <summary>Botão 📌 da barra: o menu dos Postites (o mesmo do ícone da bandeja).</summary>
+        private void OnPostTaskMenuClick(object sender, RoutedEventArgs e)
+        {
+            var menu = PostTasks.BuildMenu(this, fromTray: false);
+            menu.PlacementTarget = PostTaskButton;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.IsOpen = true;
         }
 
         private async Task LoadSprintsAsync()
@@ -4382,6 +4395,8 @@ namespace NXProject.Views
             var eff = EffectiveStories();
             _cardById.Clear();
             foreach (var c in eff.SelectMany(x => x.Tasks)) _cardById[c.Id] = c;
+            // Notas fixadas dos cards carregados pegam carona no board: sem consulta extra.
+            PostTasks.UpdateFromBoard(_backend, PostTaskOf);
             DumpFilterLog();   // diagnostico temporario: precisa do _cardById ja preenchido
             // WIP é calculado sobre TUDO que está carregado (não sobre o que passou nos filtros):
             // esconder cards não pode fazer o limite de uma pessoa parecer menor do que é.
@@ -5560,7 +5575,47 @@ namespace NXProject.Views
                 undo.Click += (_, _) => { _taskParentPending.Remove(t.Id); UpdatePendingButton(); Render(); };
                 menu.Items.Add(undo);
             }
+            AttachPostTaskMenu(card, t);
             AttachBlockAuditMenu(card, t.Id);
+        }
+
+        /// <summary>"📌 Postite": o card vira uma nota fixada na área de trabalho, fora do NXProject.</summary>
+        private void AttachPostTaskMenu(FrameworkElement card, TfsImportService.SprintTaskCard t)
+        {
+            if (t.Id <= 0) return;   // card novo: ainda nao existe no servidor para ser acompanhado
+            var menu = card.ContextMenu ??= new ContextMenu();
+            if (menu.Items.Count > 0) menu.Items.Add(new Separator());
+            var pinned = PostTasks.IsPinned(_backend, t.Id);
+            var item = new MenuItem
+            {
+                Header = AppStrings.Get(pinned ? "PostTask_MenuShow" : "PostTask_Menu"),
+                ToolTip = AppStrings.Get("PostTask_MenuTip")
+            };
+            item.Click += (_, _) => { if (PostTaskOf(t.Id) is { } c) PostTasks.Pin(_backend, c); };
+            menu.Items.Add(item);
+        }
+
+        /// <summary>
+        /// Retrato do card para a nota, com o que está GRAVADO no servidor (carga + o que o Salvar
+        /// desta sessão já aplicou) — sem as pendências. A nota sobrevive ao fechamento do app, e
+        /// uma mudança que nunca foi salva não pode ficar na área de trabalho como se fosse real.
+        /// </summary>
+        private PostTaskContent? PostTaskOf(int id)
+        {
+            if (id <= 0 || !_cardById.TryGetValue(id, out var t)) return null;
+            static TV Saved<TV>(Dictionary<int, TV> applied, int key, TV original) =>
+                applied.TryGetValue(key, out var a) ? a : original;
+            var parent = Saved(_taskParentApplied, id, t.ParentId ?? 0);
+            _storyById.TryGetValue(parent, out var s);
+            string TitleOf(int itemId, string? original) =>
+                itemId > 0 ? Saved(_titleApplied, itemId, original ?? "") : (original ?? "");
+            return new PostTaskContent(id, t.IterationPath,
+                Saved(_titleApplied, id, t.Title), Saved(_applied, id, t.State),
+                Saved(_ownerApplied, id, t.AssignedTo ?? ""), Saved(_prioApplied, id, t.Priority),
+                t.EstimateHours, t.CompletedHours, Saved(_finishApplied, id, t.FinishDate),
+                s == null ? "" : TitleOf(s.Id, s.Title),
+                s == null ? "" : TitleOf(s.FeatureId, s.FeatureTitle),
+                s == null ? "" : TitleOf(s.FeatureEpicId, s.FeatureEpicTitle));
         }
 
         /// <summary>
@@ -8231,6 +8286,15 @@ namespace NXProject.Views
             var open = new Button { Content = "🔗", FontSize = 11, Padding = new Thickness(4, 0, 4, 0), Margin = new Thickness(0, 0, 3, 2), ToolTip = AbrirNoDestino() };
             open.Click += (_, _) => OpenWorkItem(t.Id);
             actions.Children.Add(open);
+            // Fixar como nota na área de trabalho. Também está no botão direito, mas só ali
+            // ninguém achava: o card mostra o que dá para fazer com ele nesta linha.
+            if (!isNew)
+            {
+                var pin = new Button { Content = "📌", FontSize = 11, Padding = new Thickness(4, 0, 4, 0),
+                    Margin = new Thickness(0, 0, 3, 2), ToolTip = AppStrings.Get("PostTask_MenuTip") };
+                pin.Click += (_, _) => { if (PostTaskOf(t.Id) is { } c) PostTasks.Pin(_backend, c); };
+                actions.Children.Add(pin);
+            }
             // Botão Doing: marcar só faz sentido no que já começou — em New não há andamento,
             // e em Closed o trabalho terminou. Tirar continua liberado em qualquer estado.
             var isNewState = TfsImportService.NormalizeTaskState(EffState(t)) == "New";
@@ -8596,7 +8660,8 @@ namespace NXProject.Views
             return (Math.Max(1, min), Math.Max(min, max));
         }
 
-        private static Brush PriorityBrush(int p) => p switch
+        // internal: a nota da área de trabalho pinta a prioridade com as MESMAS cores do card.
+        internal static Brush PriorityBrush(int p) => p switch
         {
             1 => new SolidColorBrush(Color.FromRgb(0xC0, 0x39, 0x2B)), // P1 vermelho
             2 => new SolidColorBrush(Color.FromRgb(0xE0, 0x8A, 0x00)), // P2 laranja

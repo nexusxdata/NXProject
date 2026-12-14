@@ -267,6 +267,9 @@
                       ToolTip="{DynamicResource Sprint_LastSprintPerPersonTip}"/>
             <Button x:Name="ColorsButton" VerticalAlignment="Center" Padding="6,2" Margin="14,0,0,0"
                     Click="OnColorsClick" Content="🎨" ToolTip="{DynamicResource Sprint_Colors}"/>
+            <!-- Postites: ocultar/mostrar todos, desafixar todos e NXProject na bandeja. -->
+            <Button x:Name="PostTaskButton" VerticalAlignment="Center" Padding="6,2" Margin="6,0,0,0"
+                    Click="OnPostTaskMenuClick" Content="📌" ToolTip="{DynamicResource PostTask_BoardButtonTip}"/>
             <ToggleButton x:Name="ConfigToggle" VerticalAlignment="Center" Padding="6,2" Margin="10,0,0,0"
                           Content="⚙" ToolTip="{DynamicResource Sprint_Config}"/>
             <!-- So aparece quando o "Mostrar no board" afrouxou filtros/sprint nesta sessao.

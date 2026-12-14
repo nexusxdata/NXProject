@@ -3199,4 +3199,38 @@ Os campos são criados no projeto, não nas issues, e podem ser removidos pela t
     <sys:String x:Key="Upd_SetupOpening">extraindo o pacote e abrindo o NXProject-Setup...</sys:String>
     <sys:String x:Key="Upd_BaseConfirm">Atualizar a base do NXProject?&#10;&#10;O NXProject-Setup é baixado, extraído e aberto; ele instala a base (runtime e bibliotecas) e a versão mais nova do NXProject. Salve o projeto aberto: o NXProject vai fechar.</sys:String>
     <sys:String x:Key="Upd_BaseNotFound">Não encontrei o NXProject-Setup publicado no GitHub.</sys:String>
+
+    <!-- Postite: card do TaskBoard fixado na área de trabalho -->
+    <sys:String x:Key="PostTask_Menu">📌 Postite: fixar na área de trabalho</sys:String>
+    <sys:String x:Key="PostTask_MenuShow">📌 Mostrar o Postite</sys:String>
+    <sys:String x:Key="PostTask_MenuTip">Abre o card como Postite: uma nota fixada na área de trabalho, fora do NXProject. É só leitura e volta sozinho quando o NXProject abre.</sys:String>
+    <sys:String x:Key="PostTask_RefreshTip">Atualizar do servidor</sys:String>
+    <sys:String x:Key="PostTask_LocalRefreshTip">Projeto Local: o Postite é atualizado quando o TaskBoard do projeto estiver aberto.</sys:String>
+    <sys:String x:Key="PostTask_ColorTip">Escolher a cor</sys:String>
+    <sys:String x:Key="PostTask_Color_Yellow">Amarelo</sys:String>
+    <sys:String x:Key="PostTask_Color_Green">Verde</sys:String>
+    <sys:String x:Key="PostTask_Color_Pink">Rosa</sys:String>
+    <sys:String x:Key="PostTask_Color_Blue">Azul</sys:String>
+    <sys:String x:Key="PostTask_Color_Purple">Lilás</sys:String>
+    <sys:String x:Key="PostTask_Color_Orange">Laranja</sys:String>
+    <sys:String x:Key="PostTask_Color_Gray">Cinza</sys:String>
+    <sys:String x:Key="PostTask_OpenTip">Abrir o item no navegador</sys:String>
+    <sys:String x:Key="PostTask_UnpinTip">Desafixar (fecha o Postite)</sys:String>
+    <sys:String x:Key="PostTask_TopmostOnTip">Sempre na frente: ligado (clique para desligar)</sys:String>
+    <sys:String x:Key="PostTask_TopmostOffTip">Sempre na frente: desligado (clique para ligar)</sys:String>
+    <sys:String x:Key="PostTask_PriorityTip">Prioridade da Task</sys:String>
+    <sys:String x:Key="PostTask_PathEpic">EPIC: {0}</sys:String>
+    <sys:String x:Key="PostTask_PathFeature">Feature: {0}</sys:String>
+    <sys:String x:Key="PostTask_PathStory">Story: {0}</sys:String>
+    <sys:String x:Key="PostTask_Unassigned">(sem responsável)</sys:String>
+    <sys:String x:Key="PostTask_Hours">HH estimado: {0}h</sys:String>
+    <sys:String x:Key="PostTask_HoursDone">HH estimado: {0}h · realizado: {1}h</sys:String>
+    <sys:String x:Key="PostTask_Target">Data alvo: {0}</sys:String>
+    <sys:String x:Key="PostTask_UpdatedAt">atualizado em {0}</sys:String>
+    <sys:String x:Key="PostTask_Refreshing">atualizando...</sys:String>
+    <sys:String x:Key="PostTask_NotFound">Item não encontrado no servidor (excluído?).</sys:String>
+    <sys:String x:Key="PostTask_OutOfSprint">atualizado em {0} · fora da sprint original</sys:String>
+    <sys:String x:Key="PostTask_RefreshFailed">Falha ao atualizar: {0}</sys:String>
+    <sys:String x:Key="PostTask_NoUrl">Este destino não tem página para o item.</sys:String>
+    <sys:String x:Key="PostTask_NotConfigured">A conexão deste destino não está configurada.</sys:String>
 </ResourceDictionary>
