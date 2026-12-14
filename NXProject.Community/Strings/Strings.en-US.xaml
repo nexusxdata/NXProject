@@ -3235,12 +3235,12 @@ Fields are created on the project, not on the issues, and can be removed from Gi
     <sys:String x:Key="PostTask_RefreshFailed">Refresh failed: {0}</sys:String>
     <sys:String x:Key="PostTask_NoUrl">This target has no page for the item.</sys:String>
     <sys:String x:Key="PostTask_NotConfigured">The connection for this target is not configured.</sys:String>
-    <sys:String x:Key="PostTask_BoardButton">📌 Post-Task ▾</sys:String>
+    <sys:String x:Key="PostTask_BoardButton">📌</sys:String>
     <sys:String x:Key="PostTask_OpenBoardTip">Open in the TaskBoard and highlight the card</sys:String>
     <sys:String x:Key="PostTask_BoardNotOpened">Could not open the TaskBoard for this target (is the connection configured?).</sys:String>
     <sys:String x:Key="PostTask_CardHighlighted">Task #{0} highlighted on the board.</sys:String>
     <sys:String x:Key="PostTask_CardCollapsed">Task #{0} is on the board, but inside a collapsed row — expand the person or node.</sys:String>
-    <sys:String x:Key="PostTask_BoardButtonTip">Post-Tasks: hide or show all, unpin all, and NXProject in the tray</sys:String>
+    <sys:String x:Key="PostTask_BoardButtonTip">Post-Task — hide or show all, unpin all, and NXProject in the tray</sys:String>
     <sys:String x:Key="PostTask_HideAll">Hide all Post-Tasks ({0})</sys:String>
     <sys:String x:Key="PostTask_ShowAll">Show all Post-Tasks ({0})</sys:String>
     <sys:String x:Key="PostTask_UnpinAll">Unpin all Post-Tasks…</sys:String>
