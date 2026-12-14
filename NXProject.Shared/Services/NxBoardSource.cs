@@ -290,15 +290,21 @@ namespace NXProject.Services
         {
             var lista = new List<TfsImportService.BacklogItem>();
             var filhos = new HashSet<ProjectTask>(_project.Tasks.SelectMany(t => t.Children));
-            void Desce(ProjectTask t, int nivel)
+            void Desce(ProjectTask t, int nivel, ProjectTask? pai)
             {
                 lista.Add(new TfsImportService.BacklogItem(t.TfsId ?? t.Id, t.Name ?? "", t.TfsType ?? "",
                     t.TfsState ?? "", t.Resources.FirstOrDefault()?.Resource?.Name ?? "",
                     t.EstimatedHours is > 0 ? t.EstimatedHours.Value.ToString("0.##") : "",
-                    t.TfsIterationPath ?? "", nivel));
-                foreach (var c in t.Children) Desce(c, nivel + 1);
+                    t.TfsIterationPath ?? "", nivel)
+                {
+                    Tags = t.Tags ?? "",
+                    ParentId = pai?.TfsId ?? pai?.Id,
+                    CompletedHours = t.CurrentHours is > 0 ? t.CurrentHours.Value.ToString("0.##") : "",
+                    EpicType = t.EpicType ?? ""
+                });
+                foreach (var c in t.Children) Desce(c, nivel + 1, t);
             }
-            foreach (var raiz in _project.Tasks.Where(t => !filhos.Contains(t))) Desce(raiz, 0);
+            foreach (var raiz in _project.Tasks.Where(t => !filhos.Contains(t))) Desce(raiz, 0, null);
             return Task.FromResult(lista);
         }
 
@@ -422,7 +428,14 @@ namespace NXProject.Services
                 lista.Add(new TfsImportService.BacklogItem(item.Number, item.Title,
                     tipo == "Story" ? "User Story" : tipo, GitProjectBoardService.StateOf(item),
                     item.Assignee, item.Effort is > 0 ? item.Effort.Value.ToString("0.##") : "",
-                    item.IterationTitle, nivel));
+                    item.IterationTitle, nivel)
+                {
+                    // Labels fazem no GitHub o papel das Tags; data de ativação não existe lá.
+                    Tags = item.Labels,
+                    ParentId = item.ParentNumber > 0 ? item.ParentNumber : null,
+                    CompletedHours = item.CurrentHours is > 0 ? item.CurrentHours.Value.ToString("0.##") : "",
+                    EpicType = item.EpicType
+                });
                 if (filhos.TryGetValue(item.Number, out var fs))
                     foreach (var f in fs) Desce(f, nivel + 1);
             }

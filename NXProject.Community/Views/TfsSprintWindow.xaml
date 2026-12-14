@@ -259,16 +259,13 @@
             <CheckBox x:Name="EditModeCheck" VerticalAlignment="Center"
                       Margin="14,0,0,0" Click="OnFilterChanged"
                       Content="{DynamicResource Sprint_EditMode}" ToolTip="{DynamicResource Sprint_EditModeTip}"/>
-            <!-- Recorte por sprint mais recente de cada pessoa. Marcar RECARREGA o board com
-                 todas as sprints: so assim da para saber qual e a ultima de cada um. -->
-            <CheckBox x:Name="LastSprintPerPersonCheck" VerticalAlignment="Center" Margin="14,0,0,0"
-                      Click="OnLastSprintPerPersonChanged"
-                      Content="{DynamicResource Sprint_LastSprintPerPerson}"
-                      ToolTip="{DynamicResource Sprint_LastSprintPerPersonTip}"/>
-            <Button x:Name="ColorsButton" VerticalAlignment="Center" Padding="6,2" Margin="14,0,0,0"
-                    Click="OnColorsClick" Content="🎨" ToolTip="{DynamicResource Sprint_Colors}"/>
+            <!-- BackLogs: a hierarquia inteira em lista, para achar o item pelo lugar onde mora.
+                 Abre uma tela própria, no destino deste board. -->
+            <Button x:Name="BacklogsButton" VerticalAlignment="Center" Padding="8,2" Margin="14,0,0,0"
+                    Click="OnBacklogsClick"
+                    Content="{DynamicResource Backlogs_Button}" ToolTip="{DynamicResource Backlogs_ButtonTip}"/>
             <!-- Postites: ocultar/mostrar todos, desafixar todos e NXProject na bandeja. So o
-                 icone, como o 🎨 e o ⚙ ao lado; o nome fica no hint. -->
+                 icone, como o ⚙ ao lado; o nome fica no hint. -->
             <Button x:Name="PostTaskButton" VerticalAlignment="Center" Padding="6,2" Margin="6,0,0,0"
                     Click="OnPostTaskMenuClick"
                     Content="{DynamicResource PostTask_BoardButton}" ToolTip="{DynamicResource PostTask_BoardButtonTip}"/>
@@ -291,6 +288,13 @@
                         <!-- Recorte do que aparece no board -->
                         <TextBlock Text="{DynamicResource Sprint_GroupScope}" FontSize="10" FontWeight="SemiBold"
                                    Foreground="#6B7A8A" Margin="0,0,0,2"/>
+                        <!-- Recorte pela sprint mais recente de cada pessoa. Saiu da barra (uso raro);
+                             marcar RECARREGA o board com todas as sprints: so assim da para saber
+                             qual e a ultima de cada um. -->
+                        <CheckBox x:Name="LastSprintPerPersonCheck" Margin="8,2,0,2"
+                                  Click="OnLastSprintPerPersonChanged"
+                                  Content="{DynamicResource Sprint_LastSprintPerPersonMenu}"
+                                  ToolTip="{DynamicResource Sprint_LastSprintPerPersonTip}"/>
                         <CheckBox x:Name="OnlyScheduleCheck" Click="OnFilterChanged" Margin="8,2,0,2"
                                   Content="{DynamicResource Sprint_OnlyScheduleStory}"
                                   ToolTip="{DynamicResource Sprint_OnlyScheduleStoryTip}"/>
@@ -361,6 +365,9 @@
                         <!-- Preferência da tela (não filtra nada) -->
                         <TextBlock Text="{DynamicResource Sprint_GroupPrefs}" FontSize="10" FontWeight="SemiBold"
                                    Foreground="#6B7A8A" Margin="0,0,0,2"/>
+                        <!-- Cores por estado: configuracao de uma vez, saiu da barra para aliviar. -->
+                        <Button HorizontalAlignment="Left" Margin="8,2,0,4" Padding="8,2" Click="OnColorsMenuClick"
+                                Content="{DynamicResource Sprint_ColorsMenu}"/>
                         <!-- Ver Resumo: desmarcado, o resumo por estado nunca aparece e a altura fica
                              para os cards. Vale so para esta sessao: o board sempre abre com ele. -->
                         <CheckBox x:Name="ShowSummaryCheck" IsChecked="True" Click="OnShowSummaryChanged" Margin="8,2,0,2"

@@ -471,7 +471,18 @@ namespace NXProject.Services
         // ── Backlog (visão hierárquica ordenada pela prioridade do DevOps) ───
         public sealed record BacklogItem(
             int Id, string Title, string Type, string State, string AssignedTo,
-            string Effort, string Iteration, int Depth);
+            string Effort, string Iteration, int Depth)
+        {
+            // Colunas da tela BackLogs. Opcionais (init) para o Backlog antigo seguir montando o
+            // registro como sempre; destino que não tem o dado deixa vazio e a coluna some.
+            public string Tags { get; init; } = "";
+            public DateTime? ActivatedDate { get; init; }
+            public int? ParentId { get; init; }
+            /// <summary>HH Atual (realizado), no mesmo texto formatado do <see cref="Effort"/>.</summary>
+            public string CompletedHours { get; init; } = "";
+            /// <summary>EPIC_TYPE do EPIC (DELIVERY, BACKLOG, EPIC_GROUP); vazio nos demais.</summary>
+            public string EpicType { get; init; } = "";
+        }
 
         /// <summary>Cor (hex "#RRGGBB") e ícone configurados no DevOps por tipo de work item —
         /// para pintar o ícone do backlog igual ao portal. Chave = nome do tipo.</summary>
@@ -611,13 +622,28 @@ namespace NXProject.Services
                 return new System.Collections.Generic.List<BacklogItem>();
 
             // 2) Campos ($expand=all) + o pai (System.Parent) de cada item.
-            var info = new System.Collections.Generic.Dictionary<int,
-                (string Title, string Type, string State, string Who, string Effort, string Iter, double Rank)>();
+            //    As horas da Story/Feature saem do CATÁLOGO (o "Esforço Estimado" é campo próprio
+            //    da organização); na Task, o Original Estimate / Completed Work de fábrica, como
+            //    no card do TaskBoard. Sem a lista de campos, cai no nativo e a tela abre igual.
+            string? effortRef = null, currentRef = null;
+            try
+            {
+                var fmap = await LoadFieldMapCachedAsync(ctx.OrgBase, ctx.Authorization, ct);
+                effortRef = ResolveField(fmap, options.EffortFieldName, HoursFieldNames);
+                currentRef = ResolveField(fmap, options.CurrentHoursFieldName, CurrentHoursFieldNames);
+            }
+            catch { /* campos opcionais: sem eles a coluna de horas mostra o nativo */ }
+
+            var info = new System.Collections.Generic.Dictionary<int, (BacklogItem Item, double Rank)>();
             var parent = new System.Collections.Generic.Dictionary<int, int>();
             var ids = all.ToList();
+            var chunks = new System.Collections.Generic.List<System.Collections.Generic.List<int>>();
             for (int i = 0; i < ids.Count; i += 200)
+                chunks.Add(ids.GetRange(i, Math.Min(200, ids.Count - i)));
+
+            // Lotes em paralelo: o tempo é de rede, não de CPU (mesma medição do TaskBoard).
+            async Task<string> FetchBatchAsync(System.Collections.Generic.List<int> chunk)
             {
-                var chunk = ids.GetRange(i, Math.Min(200, ids.Count - i));
                 var body = $"{{\"ids\":[{string.Join(",", chunk)}],\"$expand\":\"all\"}}";
                 var batchUrl = $"{ctx.OrgBase}/_apis/wit/workitemsbatch?{QueryApiVersion}";
                 using var req = new HttpRequestMessage(HttpMethod.Post, batchUrl)
@@ -627,7 +653,12 @@ namespace NXProject.Services
                 req.Headers.Authorization = ctx.Authorization;
                 using var resp = await Http.SendAsync(req, ct);
                 resp.EnsureSuccessStatusCode();
-                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+                return await resp.Content.ReadAsStringAsync(ct);
+            }
+
+            foreach (var payload in await Task.WhenAll(chunks.Select(FetchBatchAsync)))
+            {
+                using var doc = JsonDocument.Parse(payload);
                 if (!doc.RootElement.TryGetProperty("value", out var vals)) continue;
                 foreach (var it in vals.EnumerateArray())
                 {
@@ -637,18 +668,48 @@ namespace NXProject.Services
                            : v.ValueKind == JsonValueKind.Object && v.TryGetProperty("displayName", out var dn) ? dn.GetString() ?? ""
                            : v.ValueKind == JsonValueKind.Number ? v.GetRawText() : "")
                         : "";
-                    double N(string rn) => f.TryGetProperty(rn, out var v) && v.ValueKind == JsonValueKind.Number
+                    double N(string? rn) => rn != null && f.TryGetProperty(rn, out var v) && v.ValueKind == JsonValueKind.Number
                         && v.TryGetDouble(out var d) ? d : double.NaN;
+                    string H(double h) => double.IsNaN(h) ? "" : h.ToString("0.##", CultureInfo.CurrentCulture);
+                    DateTime? D(string rn) => f.TryGetProperty(rn, out var v) && v.ValueKind == JsonValueKind.String
+                        && DateTime.TryParse(v.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var dt)
+                        ? dt.ToLocalTime() : null;
+
                     var rank = N("Microsoft.VSTS.Common.StackRank");
                     if (double.IsNaN(rank)) rank = N("Microsoft.VSTS.Common.BacklogPriority");
                     if (double.IsNaN(rank)) rank = double.MaxValue;
-                    var effN = N("Microsoft.VSTS.Scheduling.OriginalEstimate");
-                    var eff = double.IsNaN(effN) ? "" : effN.ToString("0.##", CultureInfo.CurrentCulture);
+
+                    var type = S("System.WorkItemType");
+                    var isTask = string.Equals(type, "Task", StringComparison.OrdinalIgnoreCase);
+                    var effN = isTask ? N("Microsoft.VSTS.Scheduling.OriginalEstimate") : N(effortRef);
+                    if (double.IsNaN(effN)) effN = N("Microsoft.VSTS.Scheduling.OriginalEstimate");
+                    var curN = isTask ? N("Microsoft.VSTS.Scheduling.CompletedWork") : N(currentRef);
+                    if (double.IsNaN(curN)) curN = N("Microsoft.VSTS.Scheduling.CompletedWork");
+
                     var wid = idp.GetInt32();
-                    info[wid] = (S("System.Title"), S("System.WorkItemType"), S("System.State"),
-                        S("System.AssignedTo"), eff, S("System.IterationPath"), rank);
-                    if (f.TryGetProperty("System.Parent", out var pp) && pp.ValueKind == JsonValueKind.Number)
-                        parent[wid] = pp.GetInt32();
+                    int? pai = f.TryGetProperty("System.Parent", out var pp) && pp.ValueKind == JsonValueKind.Number
+                        ? pp.GetInt32() : null;
+                    if (pai is int pv) parent[wid] = pv;
+                    // EPIC_TYPE pelo SUFIXO do nome (o DevOps devolve "Custom.EPIC_TYPE" e a
+                    // configuração guarda "EPIC_TYPE") — mesma leitura do TaskBoard. É o que
+                    // separa o Grupo de EPIC do EPIC na tela.
+                    var epicType = "";
+                    if (IsBoardEpicType(type))
+                        foreach (var prop in f.EnumerateObject())
+                            if (prop.Value.ValueKind == JsonValueKind.String
+                                && NomeDeCampoCasa(prop.Name, string.IsNullOrWhiteSpace(options.EpicTypeFieldName)
+                                    ? "EPIC_TYPE" : options.EpicTypeFieldName.Trim()))
+                            { epicType = prop.Value.GetString() ?? ""; break; }
+
+                    info[wid] = (new BacklogItem(wid, S("System.Title"), type, S("System.State"),
+                        S("System.AssignedTo"), H(effN), S("System.IterationPath"), 0)
+                    {
+                        Tags = S("System.Tags"),
+                        ActivatedDate = D("Microsoft.VSTS.Common.ActivatedDate"),
+                        ParentId = pai,
+                        CompletedHours = H(curN),
+                        EpicType = epicType
+                    }, rank);
                 }
             }
 
@@ -666,7 +727,7 @@ namespace NXProject.Services
             void Emit(int id, int depth)
             {
                 if (info.TryGetValue(id, out var f))
-                    result.Add(new BacklogItem(id, f.Title, f.Type, f.State, f.Who, f.Effort, f.Iter, depth));
+                    result.Add(f.Item with { Depth = depth });
                 if (children.TryGetValue(id, out var kids))
                     foreach (var c in kids.OrderBy(RankOf).ThenBy(c => c))
                         Emit(c, depth + 1);

@@ -1,0 +1,633 @@
+﻿// Copyright (c) Nexus XData Tecnologia Ltda — Todos os direitos reservados.
+// NXProject — licenciado sob a NXProject License 2.0 (Open Core / licenciamento dual).
+// Licença: LICENSE.txt (oficial, em português) | LICENSE.en.txt (English version).
+// Distribuição comercial somente mediante contrato: comercial.nexus.xdata@gmail.com
+
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
+using NXProject.Community.Services;
+using NXProject.Services;
+
+namespace NXProject.Views
+{
+    /// <summary>
+    /// BackLogs: a hierarquia inteira (Project → Epic → Feature → Story → Task) em lista com
+    /// colunas, aberta pelo botão do TaskBoard, no destino que o TaskBoard está usando.
+    ///
+    /// Existe porque o board por estado fica difícil de ler com muita Task aberta: aqui o item é
+    /// achado pelo lugar onde mora. É uma tela SEPARADA de propósito — o Backlog antigo da tela
+    /// principal e as telas do cronograma seguem como estão; o que puder ser comum se decide depois.
+    ///
+    /// Só leitura. A leitura vem da fachada (<see cref="INxBoardSource.BuildBacklogAsync"/>) e a
+    /// regra da árvore de <see cref="NxBacklogTree"/>; esta classe só desenha.
+    /// </summary>
+    public partial class BacklogsWindow : Window
+    {
+        private readonly INxBoardSource _source;
+        private readonly TfsConnectionOptions _options;
+        private readonly NXProject.Models.Project? _openProject;
+        private readonly int _openRootId;
+        private readonly IReadOnlySet<int> _scheduleIds;
+        private readonly bool _scheduleIsThisBackend;
+        private readonly Action<int>? _openInSchedule;
+        private readonly Func<TfsImportService.BacklogItem, string, Task>? _showOnBoard;
+        private readonly Func<string, Brush> _stateBrush;
+        private readonly Func<TfsImportService.BacklogItem, string, Task>? _edit;
+
+        private List<NxBacklogNode> _roots = new();
+        private Dictionary<int, NxBacklogNode> _byId = new();
+        private Dictionary<string, (string Color, string Icon)> _typeColors = new();
+        private readonly ObservableCollection<Row> _rows = new();
+        private readonly DispatcherTimer _searchDelay;
+        private bool _loading;
+        /// <summary>Memória do TaskBoard: o que estava aberto da última vez (vive enquanto ele vive).</summary>
+        private readonly NxBacklogViewState _view;
+        /// <summary>Primeira carga desta janela: é nela que a seleção guardada é devolvida.</summary>
+        private bool _restoreSelection;
+
+        public BacklogsWindow(INxBoardSource source, TfsConnectionOptions options,
+            NXProject.Models.Project? openProject, int openRootId,
+            IReadOnlySet<int>? scheduleIds, Action<int>? openInSchedule,
+            Func<TfsImportService.BacklogItem, string, Task>? showOnBoard, Func<string, Brush> stateBrush, string targetName,
+            Func<TfsImportService.BacklogItem, string, Task>? edit = null,
+            NxBacklogViewState? viewState = null)
+        {
+            InitializeComponent();
+            _source = source;
+            _options = options;
+            _openProject = openProject;
+            _openRootId = openRootId;
+            _scheduleIds = scheduleIds ?? new HashSet<int>();
+            // Os ids do cronograma só batem com os do destino do próprio cronograma: o 45 do
+            // GitHub não é o 45 do DevOps.
+            _scheduleIsThisBackend = openProject != null
+                && NxProjectBackend.Of(openProject, options) == NxProjectBackend.Normalize(source.Kind);
+            _openInSchedule = openInSchedule;
+            _showOnBoard = showOnBoard;
+            _stateBrush = stateBrush;
+            _edit = edit;
+            _view = viewState ?? new NxBacklogViewState();
+            Title = AppStrings.Get("Backlogs_Title") + " — " + targetName;
+            Rows.ItemsSource = _rows;
+
+            // A busca espera a digitação parar: refiltrar milhares de linhas a cada tecla trava.
+            _searchDelay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+            _searchDelay.Tick += (_, _) => { _searchDelay.Stop(); ApplyFilter(); };
+
+            // Reaberta com o TaskBoard ainda aberto: volta a busca e os filtros de antes. O
+            // TextChanged da busca arma o timer — parado aqui, porque a carga já filtra.
+            if (_view.HasData)
+            {
+                SearchBox.Text = _view.Filter.Text ?? "";
+                _searchDelay.Stop();
+                HideClosedCheck.IsChecked = _view.Filter.HideClosed;
+                _restoreSelection = true;
+            }
+            Closing += (_, _) => _view.Capture(_roots, CurrentFilter(), (Rows.SelectedItem as Row)?.Node.Item.Id ?? 0);
+
+            Loaded += async (_, _) => await LoadAsync();
+        }
+
+        // ── Carga ────────────────────────────────────────────────────────────
+
+        private async Task LoadAsync()
+        {
+            if (_loading) return;
+            _loading = true;
+            RefreshBtn.IsEnabled = false;
+            StatusText.Text = AppStrings.Get("Backlogs_Loading");
+            try
+            {
+                var roots = await NxBacklogScope.ResolveRootsAsync(_options, _source, _openProject, _openRootId);
+                // Projeto Local não tem raiz de servidor: o backlog é o próprio cronograma.
+                if (roots.Count == 0 && !_source.Capabilities.RequiresOpenSchedule)
+                {
+                    _roots = new();
+                    _byId = new();
+                    _rows.Clear();
+                    StatusText.Text = "";
+                    MessageBox.Show(this, AppStrings.Get("Backlogs_NoRoot"), "NXProject",
+                        MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                // 🔄 com a lista já montada: guarda o que está aberto para reabrir igual depois.
+                if (_roots.Count > 0)
+                    _view.Capture(_roots, CurrentFilter(), (Rows.SelectedItem as Row)?.Node.Item.Id ?? 0);
+
+                var colorsTask = _source.TypeColorsAsync();
+                var items = await _source.BuildBacklogAsync(roots);
+                try { _typeColors = await colorsTask; } catch { _typeColors = new(); }
+
+                _roots = NxBacklogTree.Build(items);
+                _byId = new Dictionary<int, NxBacklogNode>();
+                foreach (var n in NxBacklogTree.All(_roots)) _byId.TryAdd(n.Item.Id, n);
+                // Abre recolhido: só os projetos. Com muito item, a lista aberta vira a mesma
+                // confusão do board que esta tela existe para evitar; a busca abre o caminho.
+                // Já aberta antes (com este TaskBoard): reabre o que estava aberto — o que foi
+                // excluído no servidor não é achado, e o pai dele volta recolhido.
+                if (_view.HasData) _view.Restore(_roots);
+                else NxBacklogTree.ExpandToLevel(_roots, 0);
+
+                FillPeople(items);
+                HideEmptyColumns(items);
+                ApplyFilter();
+                SelectRemembered();
+                WarmUpContextMenu();
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = "";
+                MessageBox.Show(this, AppStrings.Get("Backlogs_Error", ex.Message), "NXProject",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            finally
+            {
+                _loading = false;
+                RefreshBtn.IsEnabled = true;
+            }
+        }
+
+        private void FillPeople(List<TfsImportService.BacklogItem> items)
+        {
+            var atual = PersonCombo.SelectedItem as string
+                ?? (_view.HasData && !string.IsNullOrWhiteSpace(_view.Filter.Person) ? _view.Filter.Person : null);
+            PersonCombo.SelectionChanged -= OnFilterChanged;
+            PersonCombo.Items.Clear();
+            PersonCombo.Items.Add(AppStrings.Get("Backlogs_PersonAll"));
+            foreach (var p in items.Select(i => i.AssignedTo?.Trim() ?? "").Where(p => p.Length > 0)
+                         .Distinct(StringComparer.CurrentCultureIgnoreCase).OrderBy(p => p, StringComparer.CurrentCultureIgnoreCase))
+                PersonCombo.Items.Add(p);
+            PersonCombo.SelectedItem = atual != null && PersonCombo.Items.Contains(atual) ? atual : PersonCombo.Items[0];
+            PersonCombo.SelectionChanged += OnFilterChanged;
+        }
+
+        /// <summary>
+        /// Coluna sem nenhum valor some. É pelo DADO, não pelo nome do destino: o GitHub não tem
+        /// data de ativação, e o Projeto Local não tem sprint quando o cronograma não usa.
+        /// </summary>
+        private void HideEmptyColumns(List<TfsImportService.BacklogItem> items)
+        {
+            void Show(GridViewColumn col, bool any)
+            {
+                var has = Grid.Columns.Contains(col);
+                if (any && !has)
+                {
+                    // Volta na posição original (a ordem do XAML), não no fim.
+                    var ordem = new[] { ColTitle, ColId, ColType, ColState, ColOwner, ColEffort, ColCurrent,
+                                        ColSprint, ColTags, ColActivated, ColParent, ColActions };
+                    var idx = ordem.TakeWhile(c => c != col).Count(c => Grid.Columns.Contains(c));
+                    Grid.Columns.Insert(idx, col);
+                }
+                else if (!any && has) Grid.Columns.Remove(col);
+            }
+            Show(ColEffort, items.Any(i => !string.IsNullOrWhiteSpace(i.Effort)));
+            Show(ColCurrent, items.Any(i => !string.IsNullOrWhiteSpace(i.CompletedHours)));
+            Show(ColSprint, items.Any(i => !string.IsNullOrWhiteSpace(i.Iteration)));
+            Show(ColTags, items.Any(i => !string.IsNullOrWhiteSpace(i.Tags)));
+            Show(ColActivated, items.Any(i => i.ActivatedDate != null));
+            Show(ColOwner, items.Any(i => !string.IsNullOrWhiteSpace(i.AssignedTo)));
+        }
+
+        // ── Filtro e linhas ──────────────────────────────────────────────────
+
+        private NxBacklogFilter CurrentFilter() => new(
+            SearchBox.Text ?? "",
+            HideClosedCheck.IsChecked == true,
+            PersonCombo.SelectedIndex > 0 ? PersonCombo.SelectedItem as string ?? "" : "");
+
+        private void ApplyFilter()
+        {
+            var filtro = CurrentFilter();
+            NxBacklogTree.Apply(_roots, filtro);
+            RebuildRows();
+            var total = _byId.Count;
+            var achados = string.IsNullOrWhiteSpace(filtro.Text) ? -1
+                : NxBacklogTree.All(_roots).Count(n => n.Match && n.Visible);
+            StatusText.Text = achados >= 0
+                ? AppStrings.Get("Backlogs_CountFound", total.ToString(), achados.ToString())
+                : AppStrings.Get("Backlogs_Count", total.ToString(),
+                    NxBacklogTree.All(_roots).Count(n => n.Visible).ToString());
+            // Achou: leva até o primeiro, que é o que a pessoa procurava.
+            if (achados > 0 && _rows.FirstOrDefault(r => r.Node.Match) is { } primeiro)
+            {
+                Rows.SelectedItem = primeiro;
+                Rows.ScrollIntoView(primeiro);
+            }
+        }
+
+        /// <summary>Devolve a linha que estava selecionada (se o item ainda existe e está à vista).</summary>
+        private void SelectRemembered()
+        {
+            var id = _view.SelectedId;
+            if (id <= 0) return;
+            if (!_restoreSelection && Rows.SelectedItem != null) return;
+            _restoreSelection = false;
+            if (_rows.FirstOrDefault(r => r.Node.Item.Id == id) is { } row)
+            {
+                Rows.SelectedItem = row;
+                Rows.ScrollIntoView(row);
+            }
+        }
+
+        private void RebuildRows()
+        {
+            _rows.Clear();
+            foreach (var (node, level) in NxBacklogTree.Flatten(_roots))
+                _rows.Add(NewRow(node, level));
+        }
+
+        /// <summary>
+        /// Abre/fecha uma linha sem refazer a lista: refazer perde a posição da rolagem, e numa
+        /// árvore grande a pessoa se perde justo onde estava procurando.
+        /// </summary>
+        private void Toggle(Row row)
+        {
+            var idx = _rows.IndexOf(row);
+            if (idx < 0 || !row.Node.HasVisibleChildren) return;
+            row.Node.Expanded = !row.Node.Expanded;
+            row.Refresh();
+            if (row.Node.Expanded)
+            {
+                var pos = idx + 1;
+                foreach (var (node, level) in NxBacklogTree.Flatten(row.Node.Children.Where(c => c.Visible)))
+                    _rows.Insert(pos++, NewRow(node, row.Level + 1 + level));
+            }
+            else
+            {
+                while (idx + 1 < _rows.Count && _rows[idx + 1].Level > row.Level)
+                    _rows.RemoveAt(idx + 1);
+            }
+        }
+
+        private Row NewRow(NxBacklogNode node, int level)
+        {
+            var it = node.Item;
+            var pai = node.Parent?.Item ?? (it.ParentId is int pid && _byId.TryGetValue(pid, out var pn) ? pn.Item : null);
+            return new Row(node, level)
+            {
+                Icon = TypeIcons.Geometry(it.Type, IconIdOf(it.Type)),
+                IconBrush = TypeBrush(it.Type),
+                StateBrush = _stateBrush(it.State ?? ""),
+                ParentTitle = pai?.Title ?? "",
+                ParentIcon = pai == null ? null : TypeIcons.Geometry(pai.Type, IconIdOf(pai.Type)),
+                ParentIconBrush = pai == null ? Brushes.Transparent : TypeBrush(pai.Type),
+                // ✎ onde o destino edita e o board sabe o que é o item (Project não é editado lá).
+                EditVisibility = _edit != null && _source.Capabilities.EditItem && NxBacklogTree.BoardKindOf(it.Type) != null
+                    ? Visibility.Visible : Visibility.Collapsed,
+                BrowserVisibility = _source.Capabilities.OpenInBrowser ? Visibility.Visible : Visibility.Collapsed,
+                // 🎯 em tudo o que o board conhece (Task, Story, Feature, EPIC); Project não.
+                BoardVisibility = _showOnBoard != null && NxBacklogTree.BoardKindOf(it.Type) != null
+                    ? Visibility.Visible : Visibility.Collapsed,
+                ScheduleVisibility = _openInSchedule != null && _scheduleIsThisBackend && _scheduleIds.Contains(it.Id)
+                    ? Visibility.Visible : Visibility.Collapsed
+            };
+        }
+
+        private string IconIdOf(string type)
+            => _typeColors.TryGetValue(type ?? "", out var c) ? c.Icon ?? "" : "";
+
+        /// <summary>Cor do tipo vinda do destino (o DevOps define); sem ela, a cor de fábrica do DevOps.</summary>
+        private Brush TypeBrush(string type)
+        {
+            if (_typeColors.TryGetValue(type ?? "", out var c) && !string.IsNullOrWhiteSpace(c.Color))
+            {
+                try
+                {
+                    var hex = c.Color.Trim();
+                    if (!hex.StartsWith("#")) hex = "#" + hex;
+                    var b = (Brush)new BrushConverter().ConvertFromString(hex)!;
+                    b.Freeze();
+                    return b;
+                }
+                catch { /* cor inválida: usa a de fábrica */ }
+            }
+            return TypeIcons.DefaultBrush(type);
+        }
+
+        // ── Eventos ──────────────────────────────────────────────────────────
+
+        private async void OnRefreshClick(object sender, RoutedEventArgs e)
+        {
+            // GitProject guarda o projeto em memória: atualizar é buscar de novo.
+            (_source as GitProjectBoardSource)?.Invalidate();
+            await LoadAsync();
+        }
+
+        private void OnSearchChanged(object sender, TextChangedEventArgs e)
+        {
+            _searchDelay.Stop();
+            _searchDelay.Start();
+        }
+
+        private void OnFilterChanged(object sender, RoutedEventArgs e)
+        {
+            if (IsLoaded) ApplyFilter();
+        }
+
+        private void OnExpandAllClick(object sender, RoutedEventArgs e)
+        {
+            NxBacklogTree.ExpandToLevel(_roots, int.MaxValue);
+            RebuildRows();
+        }
+
+        private void OnCollapseAllClick(object sender, RoutedEventArgs e)
+        {
+            NxBacklogTree.ExpandToLevel(_roots, 0);
+            RebuildRows();
+        }
+
+        private static Row? RowOf(object sender) => (sender as FrameworkElement)?.DataContext as Row;
+
+        private void OnToggleClick(object sender, RoutedEventArgs e)
+        {
+            if (RowOf(sender) is { } row) Toggle(row);
+            e.Handled = true;
+        }
+
+        /// <summary>Duplo clique: na Task leva ao card no board; nos demais, abre/fecha.</summary>
+        private async void OnRowDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            if ((sender as ListViewItem)?.DataContext is not Row row) return;
+            e.Handled = true;
+            // Só a Task vai direto: nos níveis acima o duplo clique é o abrir/fechar da árvore.
+            if (TypeIcons.IsTask(row.Node.Item.Type) && row.BoardVisibility == Visibility.Visible) await ShowOnBoardAsync(row);
+            else Toggle(row);
+        }
+
+        /// <summary>
+        /// Botão direito na linha: Editar e Selecionar no TaskBoard (mais navegador/cronograma),
+        /// no item clicado — não precisa selecionar antes com o esquerdo.
+        ///
+        /// Abre o menu à mão, no MouseRightButtonUp da linha. Antes o menu era montado no
+        /// ContextMenuOpening da lista e atribuído lá dentro; o WPF decide abrir antes de olhar
+        /// essa atribuição, e o clique direito direto num item às vezes não abria nada.
+        /// </summary>
+        private void OnRowRightClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            if (sender is not ListViewItem lvi || lvi.DataContext is not Row row) return;
+            e.Handled = true;
+            Rows.SelectedItem = row;
+            lvi.Focus();
+
+            var menu = new ContextMenu { PlacementTarget = lvi, Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint };
+            MenuItem Item(string text, Func<Task> run)
+            {
+                var mi = new MenuItem { Header = text };
+                mi.Click += async (_, _) => await run();
+                menu.Items.Add(mi);
+                return mi;
+            }
+            if (row.EditVisibility == Visibility.Visible)
+                Item("✎  " + AppStrings.Get("Backlogs_MenuEdit"), () => EditAsync(row)).FontWeight = FontWeights.SemiBold;
+            if (row.BoardVisibility == Visibility.Visible)
+                Item("🎯  " + AppStrings.Get("Backlogs_MenuSelectOnBoard"), () => ShowOnBoardAsync(row));
+            var extras = row.BrowserVisibility == Visibility.Visible || row.ScheduleVisibility == Visibility.Visible;
+            if (menu.Items.Count > 0 && extras) menu.Items.Add(new Separator());
+            if (row.BrowserVisibility == Visibility.Visible)
+                Item("↗  " + AppStrings.Get("Backlogs_OpenBrowser"), () => OpenBrowserAsync(row));
+            if (row.ScheduleVisibility == Visibility.Visible)
+                Item("📅  " + AppStrings.Get("Backlogs_OpenInSchedule"), () =>
+                {
+                    _openInSchedule?.Invoke(row.Node.Item.Id);
+                    return Task.CompletedTask;
+                });
+
+            if (menu.Items.Count == 0) return;
+            menu.IsOpen = true;
+        }
+
+        /// <summary>
+        /// Paga, com o app ocioso, o primeiro desenho do menu do botão direito. Medido: o 1º
+        /// menu levava ~640 ms para desenhar e os seguintes ~14 ms (montar 0 ms, abrir ~30 ms) —
+        /// o custo é o WPF instanciar os templates de ContextMenu/MenuItem e preparar o texto
+        /// (glifos de emoji incluídos) pela primeira vez. Medir um menu igual, fora da tela,
+        /// deixa isso pronto antes do clique.
+        /// </summary>
+        private void WarmUpContextMenu()
+        {
+            if (_menuWarmed) return;
+            _menuWarmed = true;
+            Dispatcher.BeginInvoke(() =>
+            {
+                try
+                {
+                    var m = new ContextMenu();
+                    foreach (var h in new[]
+                             {
+                                 "✎  " + AppStrings.Get("Backlogs_MenuEdit"),
+                                 "🎯  " + AppStrings.Get("Backlogs_MenuSelectOnBoard"),
+                                 "↗  " + AppStrings.Get("Backlogs_OpenBrowser"),
+                                 "📅  " + AppStrings.Get("Backlogs_OpenInSchedule")
+                             })
+                        m.Items.Add(new MenuItem { Header = h });
+                    m.Items.Add(new Separator());
+                    m.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                    m.Arrange(new Rect(m.DesiredSize));
+                }
+                catch { /* aquecer é otimização: se falhar, o 1º menu só demora como antes */ }
+            }, DispatcherPriority.ApplicationIdle);
+        }
+
+        private bool _menuWarmed;
+
+        private async void OnEditClick(object sender, RoutedEventArgs e)
+        {
+            if (RowOf(sender) is { } row) await EditAsync(row);
+        }
+
+        private async Task EditAsync(Row row)
+        {
+            if (_edit == null) return;
+            var kind = NxBacklogTree.BoardKindOf(row.Node.Item.Type);
+            if (kind == null) return;
+            try { await _edit(row.Node.Item, kind); }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "NXProject", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        private async void OnOpenBrowserClick(object sender, RoutedEventArgs e)
+        {
+            if (RowOf(sender) is { } row) await OpenBrowserAsync(row);
+        }
+
+        private async Task OpenBrowserAsync(Row row)
+        {
+            string? url = null;
+            try { url = await _source.ItemUrlAsync(row.Node.Item.Id); } catch { }
+            if (url == null) return;
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+            catch { /* sem navegador padrão: nada a fazer além de não derrubar a tela */ }
+        }
+
+        private async void OnShowOnBoardClick(object sender, RoutedEventArgs e)
+        {
+            if (RowOf(sender) is { } row) await ShowOnBoardAsync(row);
+        }
+
+        private async Task ShowOnBoardAsync(Row row)
+        {
+            var kind = NxBacklogTree.BoardKindOf(row.Node.Item.Type);
+            if (_showOnBoard == null || kind == null) return;
+            try { await _showOnBoard(row.Node.Item, kind); }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "NXProject", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        private void OnOpenInScheduleClick(object sender, RoutedEventArgs e)
+        {
+            if (RowOf(sender) is { } row) _openInSchedule?.Invoke(row.Node.Item.Id);
+        }
+
+        // ── Linha ────────────────────────────────────────────────────────────
+
+        /// <summary>Uma linha da lista. Só o ▸/▾ muda depois de criada.</summary>
+        public sealed class Row : INotifyPropertyChanged
+        {
+            public Row(NxBacklogNode node, int level)
+            {
+                Node = node;
+                Level = level;
+                var it = node.Item;
+                TagList = (it.Tags ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            }
+
+            public NxBacklogNode Node { get; }
+            public int Level { get; }
+            public Thickness Indent => new(Level * 18, 0, 0, 0);
+            public string Glyph => Node.HasVisibleChildren ? (Node.Expanded ? "▾" : "▸") : "";
+            public Visibility ToggleVisibility => Visibility.Visible; // reserva o espaço mesmo sem filhos
+            public string Title => Node.Item.Title ?? "";
+            public FontWeight TitleWeight => Node.HasVisibleChildren ? FontWeights.SemiBold : FontWeights.Normal;
+            public Brush MatchBrush => Node.Match ? MatchHighlight : Brushes.Transparent;
+            public string IdText => Node.Item.Id > 0 ? Node.Item.Id.ToString(CultureInfo.InvariantCulture) : "";
+            // O Grupo de EPIC é um EPIC no servidor; quem o distingue é o EPIC_TYPE.
+            public string Type => NxLevelMap.IsEpicGroup(Node.Item.EpicType)
+                ? AppStrings.Get("Backlogs_EpicGroup") : Node.Item.Type ?? "";
+            public string State => Node.Item.State ?? "";
+            public string AssignedTo => Node.Item.AssignedTo ?? "";
+            public string Effort => Node.Item.Effort ?? "";
+            public string Completed => Node.Item.CompletedHours ?? "";
+            public string Sprint => ShortSprint(Node.Item.Iteration);
+            public string[] TagList { get; }
+            public string Activated => Node.Item.ActivatedDate?.ToString("dd/MM/yyyy HH:mm", CultureInfo.CurrentCulture) ?? "";
+
+            public Geometry? Icon { get; init; }
+            public Brush IconBrush { get; init; } = Brushes.Gray;
+            public Brush StateBrush { get; init; } = Brushes.Gray;
+            public string ParentTitle { get; init; } = "";
+            public Geometry? ParentIcon { get; init; }
+            public Brush ParentIconBrush { get; init; } = Brushes.Transparent;
+            public Visibility EditVisibility { get; init; }
+            public Visibility BrowserVisibility { get; init; }
+            public Visibility BoardVisibility { get; init; }
+            public Visibility ScheduleVisibility { get; init; }
+
+            public event PropertyChangedEventHandler? PropertyChanged;
+            public void Refresh()
+            {
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Glyph)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TitleWeight)));
+            }
+
+            private static readonly Brush MatchHighlight = Freeze(new SolidColorBrush(Color.FromRgb(0xFF, 0xF1, 0x9C)));
+
+            private static string ShortSprint(string? iteration)
+            {
+                if (string.IsNullOrWhiteSpace(iteration)) return "";
+                var idx = iteration.LastIndexOf('\\');
+                return idx >= 0 && idx < iteration.Length - 1 ? iteration[(idx + 1)..] : iteration;
+            }
+        }
+
+        private static Brush Freeze(Brush b) { b.Freeze(); return b; }
+
+        // ── Ícones por tipo ──────────────────────────────────────────────────
+
+        /// <summary>
+        /// Ícones no desenho do Azure DevOps (coroa, troféu, livro, prancheta, inseto, gema),
+        /// em VETOR: emoji não aceita a cor do tipo e muda de forma conforme a fonte da máquina.
+        /// O DevOps diz qual ícone cada tipo usa (icon.id); sem isso, vale o tipo pelo nome.
+        /// </summary>
+        internal static class TypeIcons
+        {
+            private static readonly Geometry Crown = G(
+                "M1,12 L2,4 L5.5,7.5 L8,2 L10.5,7.5 L14,4 L15,12 Z M1,13 L15,13 L15,15 L1,15 Z");
+            private static readonly Geometry Trophy = G(
+                "M4,1 L12,1 L12,6 C12,8.6 10.2,10 8,10 C5.8,10 4,8.6 4,6 Z " +
+                "M1,2 L3.4,2 L3.4,5.2 C1.9,5 1,3.9 1,2 Z M15,2 L12.6,2 L12.6,5.2 C14.1,5 15,3.9 15,2 Z " +
+                "M7,10 L9,10 L9,12.4 L7,12.4 Z M4.5,12.6 L11.5,12.6 L11.5,15 L4.5,15 Z");
+            private static readonly Geometry Book = G(
+                "M1,2 L6.4,2 C7.2,2 7.7,2.5 7.7,3.3 L7.7,14.6 C7.4,14 6.9,13.6 6.2,13.6 L1,13.6 Z " +
+                "M15,2 L9.6,2 C8.8,2 8.3,2.5 8.3,3.3 L8.3,14.6 C8.6,14 9.1,13.6 9.8,13.6 L15,13.6 Z");
+            private static readonly Geometry Clipboard = G(
+                "M2.5,2.5 L5.2,2.5 L5.2,4 L10.8,4 L10.8,2.5 L13.5,2.5 L13.5,15.5 L2.5,15.5 Z " +
+                "M5.8,0.6 L10.2,0.6 L10.2,3.4 L5.8,3.4 Z");
+            private static readonly Geometry Insect = G(
+                "M8,4.5 C11,4.5 12.2,7.3 12.2,10.2 C12.2,13.2 10.3,15.4 8,15.4 C5.7,15.4 3.8,13.2 3.8,10.2 " +
+                "C3.8,7.3 5,4.5 8,4.5 Z M5.6,1 L6.6,1 L8,3.6 L9.4,1 L10.4,1 L8.6,4.2 L7.4,4.2 Z " +
+                "M0.6,8 L3.6,8.6 L3.6,9.6 L0.6,9.2 Z M15.4,8 L12.4,8.6 L12.4,9.6 L15.4,9.2 Z");
+            private static readonly Geometry Gem = G("M4,2 L12,2 L15.5,6 L8,15 L0.5,6 Z");
+
+            private static Geometry G(string data)
+            {
+                var g = System.Windows.Media.Geometry.Parse(data);
+                g.Freeze();
+                return g;
+            }
+
+            public static bool IsTask(string? type) =>
+                string.Equals(type?.Trim(), "Task", StringComparison.OrdinalIgnoreCase);
+
+            private static bool IsStory(string t) =>
+                t.Contains("story") || t.Contains("backlog item") || t.Contains("requirement");
+
+            public static Geometry Geometry(string? type, string? iconId)
+            {
+                switch ((iconId ?? "").Trim().ToLowerInvariant())
+                {
+                    case "icon_crown": return Crown;
+                    case "icon_trophy": return Trophy;
+                    case "icon_book": return Book;
+                    case "icon_clipboard": case "icon_clipboard_issue": case "icon_check_box": return Clipboard;
+                    case "icon_insect": return Insect;
+                    case "icon_diamond": case "icon_gem": return Gem;
+                }
+                var t = (type ?? "").Trim().ToLowerInvariant();
+                if (t.Contains("epic")) return Crown;
+                if (t.Contains("feature")) return Trophy;
+                if (IsStory(t)) return Book;
+                if (t == "task") return Clipboard;
+                if (t.Contains("bug")) return Insect;
+                return Gem; // Project e os tipos próprios da organização
+            }
+
+            /// <summary>Cores de fábrica do DevOps (processo Agile), para destino que não tem cor por tipo.</summary>
+            public static Brush DefaultBrush(string? type)
+            {
+                var t = (type ?? "").Trim().ToLowerInvariant();
+                var c = t.Contains("epic") ? Color.FromRgb(0xFF, 0x7B, 0x00)
+                      : t.Contains("feature") ? Color.FromRgb(0x77, 0x3B, 0x93)
+                      : IsStory(t) ? Color.FromRgb(0x00, 0x9C, 0xCC)
+                      : t == "task" ? Color.FromRgb(0xF2, 0xCB, 0x1D)
+                      : t.Contains("bug") ? Color.FromRgb(0xCC, 0x29, 0x3D)
+                      : Color.FromRgb(0xE0, 0x46, 0x5A);
+                return Freeze(new SolidColorBrush(c));
+            }
+        }
+    }
+}

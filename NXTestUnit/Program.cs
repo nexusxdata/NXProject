@@ -102,6 +102,11 @@ internal static class Program
         ("Postite: posicao fora da tela volta para a area visivel", PostTaskFitsIntoVisibleArea),
         ("Postite: Feature/Story abreviadas nos primeiros nomes; nota antiga sem Feature/EPIC abre", PostTaskShortTitleAndOldFormat),
         ("Postite: toda chave de texto usada existe em pt-BR e en-US (senao a tela mostra o nome da chave)", PostTaskStringsExistInBothLanguages),
+        ("BackLogs: arvore segue o pai do servidor (Project > Grupo de EPIC > EPIC > Feature > Story > Task)", BacklogsTreeFollowsServerParents),
+        ("BackLogs: busca acha por titulo/ID e abre o caminho ate o item, sem abrir o resto", BacklogsSearchOpensPathToMatch),
+        ("BackLogs: ocultar encerrados mantem o pai encerrado de item aberto", BacklogsHideClosedKeepsParentOfOpenItem),
+        ("BackLogs: toda chave de texto usada existe em pt-BR e en-US", BacklogsStringsExistInBothLanguages),
+        ("BackLogs: reabrir volta o que estava aberto; item excluido no servidor deixa o pai recolhido", BacklogsReopenRemembersExpansion),
         ("Descricao DevOps: conferencia ignora espacos/HTML e conta imagens (gravacao do board e do Postite)", DevOpsDescriptionSignalIgnoresMarkup),
         ("TaskBoard: colunas de estado na ordem canonica (desconhecido ao fim)", TaskboardStatesAreOrderedCanonically),
         ("TaskBoard DevOps: estados da Task e da Story vem do processo, nao de lista fixa", DevOpsBoardStatesComeFromProcess),
@@ -2653,6 +2658,139 @@ internal static class Program
         AssertEqual("S", n.Content.StoryTitle, "Story do formato antigo volta.");
         AssertEqual("", n.Content.FeatureTitle ?? "(null)", "Feature ausente vira vazio, nao nulo.");
         AssertEqual("", n.Content.EpicTitle ?? "(null)", "EPIC ausente vira vazio, nao nulo.");
+    }
+
+    // ── BackLogs ─────────────────────────────────────────────────────────────
+    private static List<TfsImportService.BacklogItem> BacklogSample() => new()
+    {
+        new(1, "Torre de Controle", "Project", "Active", "", "", "", 0),
+        new(2, "Melhorias", "Epic", "Active", "", "", "", 1) { EpicType = "EPIC_GROUP" },
+        new(3, "Planos Produtividade", "Epic", "Closed", "", "", "", 2) { EpicType = "DELIVERY" },
+        new(4, "Power BI Logistica", "Feature", "Closed", "", "", "", 3),
+        new(5, "Overview PBI", "User Story", "Closed", "Ana", "8", "", 4),
+        new(6, "Query de agrupamento", "Task", "Active", "Bia", "4", "", 5) { Tags = "WIP" },
+        new(7, "Criar tabela flexivel", "Task", "Closed", "Ana", "2", "", 5),
+        new(8, "Faturamento", "Epic", "Active", "", "", "", 1),
+    };
+
+    private static void BacklogsTreeFollowsServerParents()
+    {
+        var roots = NxBacklogTree.Build(BacklogSample());
+        AssertEqual(1.0, roots.Count, "Uma raiz: o Project.");
+        var grupo = roots[0].Children[0];
+        AssertTrue(NxLevelMap.IsEpicGroup(grupo.Item.EpicType), "O primeiro filho do Project e o Grupo de EPIC.");
+        AssertEqual("Planos Produtividade", grupo.Children[0].Item.Title, "Abaixo do Grupo de EPIC vem outro EPIC.");
+        AssertEqual("Faturamento", roots[0].Children[1].Item.Title, "EPIC solto volta ao nivel do Project (pilha desce).");
+
+        NxBacklogTree.ExpandToLevel(roots, int.MaxValue);
+        NxBacklogTree.Apply(roots, new NxBacklogFilter());
+        var rows = NxBacklogTree.Flatten(roots);
+        AssertEqual("1:0 2:1 3:2 4:3 5:4 6:5 7:5 8:1",
+            string.Join(" ", rows.Select(r => r.Node.Item.Id + ":" + r.Level)), "Tudo aberto: niveis na ordem do servidor.");
+
+        NxBacklogTree.ExpandToLevel(roots, 1);
+        AssertEqual("1 2 8", string.Join(" ", NxBacklogTree.Flatten(roots).Select(r => r.Node.Item.Id)),
+            "Abre como o DevOps: raiz e primeiro nivel.");
+    }
+
+    private static void BacklogsSearchOpensPathToMatch()
+    {
+        var roots = NxBacklogTree.Build(BacklogSample());
+        NxBacklogTree.ExpandToLevel(roots, 0);
+        NxBacklogTree.Apply(roots, new NxBacklogFilter("agrupamento"));
+        AssertEqual("1 2 3 4 5 6", string.Join(" ", NxBacklogTree.Flatten(roots).Select(r => r.Node.Item.Id)),
+            "Busca abre o caminho ate a Task e esconde o que nao leva a ela.");
+        AssertTrue(NxBacklogTree.All(roots).Single(n => n.Item.Id == 6).Match, "So a Task encontrada e marcada.");
+        AssertTrue(!NxBacklogTree.All(roots).Single(n => n.Item.Id == 5).Match, "O pai e contexto, nao achado.");
+
+        NxBacklogTree.ExpandToLevel(roots, 0);
+        NxBacklogTree.Apply(roots, new NxBacklogFilter("#7"));
+        AssertEqual("1 2 3 4 5 7", string.Join(" ", NxBacklogTree.Flatten(roots).Select(r => r.Node.Item.Id)),
+            "#7 busca pelo ID.");
+
+        // Achar uma Feature mostra os filhos dela, mas NAO abre a Feature: senao achar nivel alto abria tudo.
+        NxBacklogTree.ExpandToLevel(roots, 0);
+        NxBacklogTree.Apply(roots, new NxBacklogFilter("Power BI"));
+        AssertTrue(!NxBacklogTree.All(roots).Single(n => n.Item.Id == 4).Expanded, "Feature achada fica fechada.");
+        AssertTrue(NxBacklogTree.All(roots).Single(n => n.Item.Id == 5).Visible, "Filhos da Feature achada continuam disponiveis.");
+    }
+
+    private static void BacklogsHideClosedKeepsParentOfOpenItem()
+    {
+        var roots = NxBacklogTree.Build(BacklogSample());
+        NxBacklogTree.Apply(roots, new NxBacklogFilter(HideClosed: true));
+        var all = NxBacklogTree.All(roots).ToDictionary(n => n.Item.Id);
+        AssertTrue(all[5].Visible && all[4].Visible && all[3].Visible, "Story/Feature/EPIC encerrados com Task aberta continuam (caminho).");
+        AssertTrue(!all[7].Visible, "Task encerrada some.");
+        AssertTrue(all[6].Visible, "Task aberta aparece.");
+
+        NxBacklogTree.Apply(roots, new NxBacklogFilter(Person: "Ana", HideClosed: true));
+        all = NxBacklogTree.All(roots).ToDictionary(n => n.Item.Id);
+        AssertTrue(!all[5].Visible, "Ana so tem itens encerrados: com ocultar encerrados, nada dela aparece.");
+        AssertTrue(NxBacklogTree.IsClosed("Removed"), "Removed conta como encerrado.");
+    }
+
+    private static void BacklogsReopenRemembersExpansion()
+    {
+        var roots = NxBacklogTree.Build(BacklogSample());
+        NxBacklogTree.ExpandToLevel(roots, 0);
+        foreach (var id in new[] { 1, 2, 3, 4 })
+            NxBacklogTree.All(roots).Single(n => n.Item.Id == id).Expanded = true;
+        var view = new NxBacklogViewState();
+        view.Capture(roots, new NxBacklogFilter("query", HideClosed: true), 6);
+
+        // Reaberta: a lista vem de novo do servidor (nos novos), e volta igual.
+        var again = NxBacklogTree.Build(BacklogSample());
+        view.Restore(again);
+        NxBacklogTree.Apply(again, new NxBacklogFilter());
+        AssertEqual("1 2 3 4 5 8", string.Join(" ", NxBacklogTree.Flatten(again).Select(r => r.Node.Item.Id)),
+            "Reabre o que estava aberto (Story 5 continua fechada, como estava).");
+        AssertEqual(6.0, view.SelectedId, "Lembra a linha selecionada.");
+        AssertTrue(view.Filter.HideClosed && view.Filter.Text == "query", "Lembra busca e filtros.");
+
+        // A Feature 4 foi excluida no servidor: a Story 5 sobe para o EPIC 3 e nada quebra.
+        var semFeature = BacklogSample().Where(i => i.Id != 4)
+            .Select(i => i.Depth >= 4 ? i with { Depth = i.Depth - 1 } : i).ToList();
+        var after = NxBacklogTree.Build(semFeature);
+        view.Restore(after);
+        NxBacklogTree.Apply(after, new NxBacklogFilter());
+        AssertEqual("1 2 3 5 8", string.Join(" ", NxBacklogTree.Flatten(after).Select(r => r.Node.Item.Id)),
+            "Item sumido nao e achado; o que estava aberto continua, o resto fica recolhido.");
+    }
+
+    private static void BacklogsStringsExistInBothLanguages()
+    {
+        static string? FindUp(string rel)
+        {
+            var dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir != null)
+            {
+                var p = Path.Combine(dir.FullName, rel.Replace('/', Path.DirectorySeparatorChar));
+                if (File.Exists(p)) return p;
+                dir = dir.Parent;
+            }
+            return null;
+        }
+        var sources = new[]
+        {
+            "NXProject.Community/Views/BacklogsWindow.xaml", "NXProject.Community/Views/BacklogsWindow.xaml.cs",
+            "NXProject.Community/Views/TfsSprintWindow.xaml", "NXProject.Community/Views/TfsSprintWindow.xaml.cs"
+        }.Select(FindUp).ToList();
+        if (sources.Any(s => s == null)) return; // fora do checkout (ex.: rodando do zip)
+
+        var used = new HashSet<string>();
+        foreach (var src in sources)
+            foreach (System.Text.RegularExpressions.Match m in
+                     System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(src!), "\"(Backlogs_[A-Za-z]+)\"|\\{DynamicResource (Backlogs_[A-Za-z]+)\\}"))
+                used.Add(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value);
+        AssertTrue(used.Count > 15, "O teste precisa achar as chaves usadas (achou " + used.Count + ").");
+
+        foreach (var rel in new[] { "NXProject.Community/Strings/Strings.pt-BR.xaml", "NXProject.Community/Strings/Strings.en-US.xaml" })
+        {
+            var xaml = File.ReadAllText(FindUp(rel) ?? throw new Exception("Nao achei " + rel));
+            var missing = used.Where(k => !xaml.Contains("x:Key=\"" + k + "\"")).OrderBy(k => k).ToList();
+            AssertTrue(missing.Count == 0, Path.GetFileName(rel) + " sem: " + string.Join(", ", missing));
+        }
     }
 
     private static void PostTaskFitsIntoVisibleArea()

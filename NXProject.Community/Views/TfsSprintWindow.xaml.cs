@@ -3733,6 +3733,9 @@ namespace NXProject.Views
         private string SearchQuery()
         {
             var q = SearchBox?.Text?.Trim() ?? "";
+            // "#5" vale com qualquer tamanho: id é exato, não casa "quase tudo" — e é assim que
+            // o BackLogs seleciona um item no board (no GitHub os números são curtos).
+            if (q.StartsWith("#") && int.TryParse(q[1..], out _)) return q;
             return q.Length >= SearchMinChars ? q : "";
         }
 
@@ -6836,6 +6839,123 @@ namespace NXProject.Views
         private INxBoardSource Fonte()
             => NxBoardSources.For(_backend, _options, _localProject, _options.GitProject);
 
+        /// <summary>
+        /// Botão BackLogs: abre a hierarquia do destino deste board numa tela própria. A tela
+        /// recebe a fonte e o pincel de estado DAQUI — o mesmo destino e as mesmas cores que o
+        /// usuário escolheu no 🎨 —, e o 🎯 dela volta para este board.
+        /// </summary>
+        private void OnBacklogsClick(object sender, RoutedEventArgs e)
+        {
+            // Ainda aberta (atrás do board, depois de um "Selecionar"): traz de volta como está.
+            // De outro destino não serve — os ids não são os mesmos —, então é trocada.
+            if (_backlogsWin != null)
+            {
+                if (_backlogsWinKind == _backend)
+                {
+                    if (_backlogsWin.WindowState == WindowState.Minimized) _backlogsWin.WindowState = WindowState.Normal;
+                    _backlogsWin.Activate();
+                    return;
+                }
+                _backlogsWin.Close();
+            }
+
+            // A memória da árvore é POR DESTINO e vive enquanto este board viver.
+            if (!_backlogsViews.TryGetValue(_backend, out var view))
+                _backlogsViews[_backend] = view = new NxBacklogViewState();
+            var destino = TargetCombo.SelectedItem is ComboBoxItem item ? item.Content?.ToString() ?? "" : "";
+            // SEM Owner de propósito: janela com dono fica sempre na frente dele, e o "Selecionar
+            // no TaskBoard" trazia o board para trás da lista. Sem dono, quem é ativado vem para
+            // a frente; o vínculo que sobra (fechar junto) é feito à mão.
+            var w = new BacklogsWindow(Fonte(), _options, _localProject, _openRootId, _scheduleIds, _openInSchedule,
+                SelectFromBacklogAsync, StateBrush, destino, EditFromBacklogAsync, view)
+            { WindowStartupLocation = WindowStartupLocation.Manual };
+            var area = new Rect(Left, Top, ActualWidth, ActualHeight);
+            if (WindowState == WindowState.Maximized) area = SystemParameters.WorkArea;
+            w.Width = Math.Min(w.Width, Math.Max(w.MinWidth, area.Width - 40));
+            w.Height = Math.Min(w.Height, Math.Max(w.MinHeight, area.Height - 40));
+            w.Left = area.Left + (area.Width - w.Width) / 2;
+            w.Top = area.Top + (area.Height - w.Height) / 2;
+            EventHandler fecha = (_, _) => w.Close();
+            Closed += fecha;
+            w.Closed += (_, _) =>
+            {
+                Closed -= fecha;
+                if (ReferenceEquals(_backlogsWin, w)) _backlogsWin = null;
+            };
+            _backlogsWin = w;
+            _backlogsWinKind = _backend;
+            w.Show();
+        }
+
+        /// <summary>A tela BackLogs aberta por este board (uma por vez) e o destino dela.</summary>
+        private BacklogsWindow? _backlogsWin;
+        private NxBackendKind _backlogsWinKind;
+
+        /// <summary>O que cada BackLogs deixou aberto, por destino — some quando o board fecha.</summary>
+        private readonly Dictionary<NxBackendKind, NxBacklogViewState> _backlogsViews = new();
+
+        /// <summary>
+        /// "Selecionar no TaskBoard" do BackLogs. A Task vai pelo caminho do Postite (traz a
+        /// sprint, afrouxa os filtros com confirmação e pisca o card). Story, Feature e EPIC não
+        /// são card: usam a BUSCA do próprio board pelo id, no escopo do nível — o mesmo filtro
+        /// que a pessoa usaria à mão, e que o "Restaurar filtros" desfaz.
+        /// </summary>
+        private async Task SelectFromBacklogAsync(TfsImportService.BacklogItem item, string kind)
+        {
+            if (kind == "Task") { await FocusTaskAsync(item.Id, item.Iteration ?? ""); return; }
+
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            Activate();
+            if (_board == null || _loadingDepth > 0) return;
+
+            // Fora das sprints carregadas nenhum filtro resolve: o item nem veio para o board.
+            var estaNoBoard = kind == "Story"
+                ? _board.Stories.Any(s => s.Id == item.Id)
+                : _board.Stories.Any(s => s.FeatureId == item.Id || s.FeatureEpicId == item.Id
+                                          || s.FeatureEpicGroupId == item.Id || s.FeatureProjectId == item.Id);
+            if (!estaNoBoard)
+            {
+                StatusText.Text = ShowInfo(AppStrings.Get("Backlogs_NotOnBoard", item.Id.ToString()));
+                return;
+            }
+
+            CaptureBoardViewSnapshot();
+            SearchScopeCombo.SelectedIndex = kind == "Story" ? 2 : 3;
+            SearchBox.Text = "#" + item.Id;
+            RestoreFiltersButton.Visibility = Visibility.Visible;
+            RenderBusy();
+
+            for (var i = 0; i < 50 && _renderBusy; i++) await Task.Delay(100);
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+            if (kind == "Story" && FindTaggedBorder(BoardHost, item.Id) is { } b)
+            {
+                b.BringIntoView();
+                HighlightCard(b);
+            }
+            StatusText.Text = AppStrings.Get("Backlogs_SelectedOnBoard", item.Id.ToString());
+        }
+
+        /// <summary>Primeiro Border com o id no Tag (cards e linhas de Story guardam o id ali).</summary>
+        private static Border? FindTaggedBorder(DependencyObject root, int id)
+        {
+            var n = VisualTreeHelper.GetChildrenCount(root);
+            for (var i = 0; i < n; i++)
+            {
+                var child = VisualTreeHelper.GetChild(root, i);
+                if (child is Border b && b.Tag is int tid && tid == id) return b;
+                if (FindTaggedBorder(child, id) is { } found) return found;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// ✎ do BackLogs: o MESMO editor do card, para o que mudar ficar pendente aqui e ser
+        /// gravado pelo "Atualizar" de sempre. Um segundo caminho de gravação, direto da lista,
+        /// brigaria com as pendências do board pelo mesmo item.
+        /// </summary>
+        private Task EditFromBacklogAsync(TfsImportService.BacklogItem item, string kind)
+            => EditDescriptionAsync(item.Id, item.Title ?? "", item.AssignedTo ?? "", kind, item.Iteration ?? "");
+
         private async Task SaveNewCardNowAsync(NewCard nc)
         {
             var iter = !string.IsNullOrWhiteSpace(nc.IterationPath) ? nc.IterationPath : _sprintPath;
@@ -8814,6 +8934,13 @@ namespace NXProject.Views
         }
 
         // Abre o editor de cores por estado; ao confirmar, salva nas prefs e re-renderiza.
+        /// <summary>🎨 de dentro do ⚙: fecha a configuração antes, senão ela fica por cima do editor.</summary>
+        private void OnColorsMenuClick(object sender, RoutedEventArgs e)
+        {
+            ConfigToggle.IsChecked = false;
+            OnColorsClick(sender, e);
+        }
+
         private void OnColorsClick(object sender, RoutedEventArgs e)
         {
             var states = _board?.States?.ToList() ?? new List<string>();
