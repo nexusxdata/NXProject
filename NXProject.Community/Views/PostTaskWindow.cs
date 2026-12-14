@@ -50,6 +50,7 @@ namespace NXProject.Views
         private readonly Button _pinButton;
         private readonly Button _refreshButton;
         private readonly Button _openButton;
+        private readonly Button _boardButton;
 
         // Arrastar e redimensionar disparam dezenas de eventos: grava uma vez, quando parar.
         private readonly DispatcherTimer _saveTimer = new() { Interval = TimeSpan.FromMilliseconds(600) };
@@ -73,6 +74,7 @@ namespace NXProject.Views
             _refreshButton = HeaderButton("↻", AppStrings.Get("PostTask_RefreshTip"));
             _pinButton = HeaderButton("📌", "");
             var colorButton = HeaderButton("🎨", AppStrings.Get("PostTask_ColorTip"));
+            _boardButton = HeaderButton("🎯", AppStrings.Get("PostTask_OpenBoardTip"));
             _openButton = HeaderButton("↗", AppStrings.Get("PostTask_OpenTip"));
             var closeButton = HeaderButton("✕", AppStrings.Get("PostTask_UnpinTip"));
 
@@ -89,10 +91,11 @@ namespace NXProject.Views
             _pinButton.Click += (_, _) => { Note.Topmost = !Note.Topmost; Topmost = Note.Topmost; PaintPin(); PostTasks.Persist(); };
             colorButton.Click += (_, _) => ShowColorMenu(colorButton);
             _openButton.Click += async (_, _) => await PostTasks.OpenInBrowserAsync(this);
+            _boardButton.Click += async (_, _) => await PostTasks.OpenInTaskBoardAsync(this);
             closeButton.Click += (_, _) => Close();
 
             var buttons = new StackPanel { Orientation = Orientation.Horizontal };
-            foreach (var b in new[] { _refreshButton, _pinButton, colorButton, _openButton, closeButton })
+            foreach (var b in new[] { _refreshButton, _pinButton, colorButton, _boardButton, _openButton, closeButton })
                 buttons.Children.Add(b);
             var headerDock = new DockPanel { LastChildFill = false };
             DockPanel.SetDock(buttons, Dock.Right);

@@ -1078,6 +1078,93 @@ namespace NXProject.Views
             SaveProgress.IsIndeterminate = false;
             SaveProgress.Visibility = Visibility.Collapsed;
             if (StatusText.Text == AppStrings.Get("Sprint_Loading")) StatusText.Text = "";
+            // Pedido do Postite que chegou com o board ainda carregando: agora dá para atender.
+            if (_pendingFocus is { } pf && _board != null)
+            {
+                _pendingFocus = null;
+                Dispatcher.BeginInvoke(new Action(async () => await FocusTaskAsync(pf.Id, pf.IterationPath)),
+                    System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            }
+        }
+
+        /// <summary>Destino deste board — o Postite procura um board aberto do MESMO destino.</summary>
+        internal NxBackendKind Backend => _backend;
+
+        /// <summary>Card que o Postite pediu para mostrar enquanto o board ainda carregava.</summary>
+        private (int Id, string IterationPath)? _pendingFocus;
+
+        /// <summary>
+        /// 🎯 do Postite: traz o card da Task para a tela e destaca. Usa o mesmo caminho do
+        /// "Mostrar no board" (carrega a sprint da Task e afrouxa, com confirmação, os filtros que a
+        /// escondem) — não fura o recorte por conta própria.
+        /// </summary>
+        internal async Task FocusTaskAsync(int taskId, string iterationPath)
+        {
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            Activate();
+            if (_board == null || _loadingDepth > 0) { _pendingFocus = (taskId, iterationPath); return; }
+
+            var (shown, message) = await ShowTaskOnBoardAsync(taskId, iterationPath);
+            if (!shown) { StatusText.Text = message; return; }
+
+            // O afrouxamento redesenha em segundo plano (RenderBusy): espera terminar e o layout
+            // assentar, senão o card procurado ainda é o do desenho anterior.
+            for (var i = 0; i < 50 && _renderBusy; i++) await Task.Delay(100);
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+
+            if (FindCardBorder(BoardHost, taskId) is not { } card)
+            {
+                StatusText.Text = AppStrings.Get("PostTask_CardCollapsed", taskId.ToString());
+                return;
+            }
+            card.BringIntoView();
+            HighlightCard(card);
+            StatusText.Text = AppStrings.Get("PostTask_CardHighlighted", taskId.ToString());
+        }
+
+        /// <summary>O Border do card da Task (BuildCard guarda o id no Tag).</summary>
+        private static Border? FindCardBorder(DependencyObject root, int taskId)
+        {
+            var n = VisualTreeHelper.GetChildrenCount(root);
+            for (var i = 0; i < n; i++)
+            {
+                var child = VisualTreeHelper.GetChild(root, i);
+                if (child is Border b && b.Tag is int id && id == taskId && b.Child is StackPanel) return b;
+                if (FindCardBorder(child, taskId) is { } found) return found;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Pisca o card algumas vezes com borda e brilho laranja e depois devolve o visual dele.
+        /// Piscar, e não só pintar: num board cheio o olho procura movimento antes de cor.
+        /// </summary>
+        private static void HighlightCard(Border card)
+        {
+            var brush = card.BorderBrush;
+            var thickness = card.BorderThickness;
+            var effect = card.Effect;
+            var orange = Color.FromRgb(0xFF, 0x8C, 0x00);
+            card.BorderBrush = new SolidColorBrush(orange);
+            card.BorderThickness = new Thickness(3);
+            card.Effect = new System.Windows.Media.Effects.DropShadowEffect
+            {
+                Color = orange, BlurRadius = 18, ShadowDepth = 0, Opacity = 0.9
+            };
+            var ticks = 0;
+            var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+            timer.Tick += (_, _) =>
+            {
+                ticks++;
+                if (ticks <= 6) { card.Opacity = ticks % 2 == 1 ? 0.35 : 1.0; return; }
+                if (ticks < 20) return; // brilho parado mais uns segundos, para achar com calma
+                timer.Stop();
+                card.Opacity = 1.0;
+                card.BorderBrush = brush;
+                card.BorderThickness = thickness;
+                card.Effect = effect;
+            };
+            timer.Start();
         }
 
         // Carrega/recarrega o board (1+ sprints) e reseta o estado local (pendências, filtros).

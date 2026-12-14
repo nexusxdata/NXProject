@@ -3233,4 +3233,19 @@ Os campos são criados no projeto, não nas issues, e podem ser removidos pela t
     <sys:String x:Key="PostTask_RefreshFailed">Falha ao atualizar: {0}</sys:String>
     <sys:String x:Key="PostTask_NoUrl">Este destino não tem página para o item.</sys:String>
     <sys:String x:Key="PostTask_NotConfigured">A conexão deste destino não está configurada.</sys:String>
+    <sys:String x:Key="PostTask_BoardButton">📌 Postite ▾</sys:String>
+    <sys:String x:Key="PostTask_OpenBoardTip">Abrir no TaskBoard e destacar o card</sys:String>
+    <sys:String x:Key="PostTask_BoardNotOpened">Não deu para abrir o TaskBoard deste destino (conexão configurada?).</sys:String>
+    <sys:String x:Key="PostTask_CardHighlighted">Task #{0} destacada no board.</sys:String>
+    <sys:String x:Key="PostTask_CardCollapsed">Task #{0} está no board, mas dentro de uma linha recolhida — expanda a pessoa ou o nó.</sys:String>
+    <sys:String x:Key="PostTask_BoardButtonTip">Postites: ocultar ou mostrar todos, desafixar todos e NXProject na bandeja</sys:String>
+    <sys:String x:Key="PostTask_HideAll">Ocultar todos os Postites ({0})</sys:String>
+    <sys:String x:Key="PostTask_ShowAll">Mostrar todos os Postites ({0})</sys:String>
+    <sys:String x:Key="PostTask_UnpinAll">Desafixar todos os Postites…</sys:String>
+    <sys:String x:Key="PostTask_UnpinAllConfirm">Desafixar os {0} Postites? Eles saem da área de trabalho e não voltam na próxima abertura.</sys:String>
+    <sys:String x:Key="PostTask_TrayMode">NXProject na bandeja enquanto houver Postite</sys:String>
+    <sys:String x:Key="PostTask_TrayModeTip">Com Postite fixado, minimizar o NXProject tira as janelas da barra de tarefas e deixa só um ícone perto do relógio. Clique no ícone para voltar. Fechar continua fechando o NXProject.</sys:String>
+    <sys:String x:Key="PostTask_TrayShowApp">Mostrar o NXProject</sys:String>
+    <sys:String x:Key="PostTask_TrayExit">Fechar o NXProject</sys:String>
+    <sys:String x:Key="PostTask_TrayTip">NXProject — {0} Postite(s)</sys:String>
 </ResourceDictionary>

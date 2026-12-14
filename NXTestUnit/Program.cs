@@ -101,6 +101,7 @@ internal static class Program
         ("Postite: grava cifrado (sem nome em claro), volta igual, um item = uma nota; preferencias sobrevivem", PostTaskStoreRoundTripsEncrypted),
         ("Postite: posicao fora da tela volta para a area visivel", PostTaskFitsIntoVisibleArea),
         ("Postite: Feature/Story abreviadas nos primeiros nomes; nota antiga sem Feature/EPIC abre", PostTaskShortTitleAndOldFormat),
+        ("Postite: toda chave de texto usada existe em pt-BR e en-US (senao a tela mostra o nome da chave)", PostTaskStringsExistInBothLanguages),
         ("TaskBoard: colunas de estado na ordem canonica (desconhecido ao fim)", TaskboardStatesAreOrderedCanonically),
         ("Processos DevOps: estados de Agile, Scrum e CMMI sao reconhecidos", DevOpsProcessStatesAreRecognized),
         ("Idioma: mensagem de servico sai em PT ou EN conforme o idioma do app", ServiceMessagesFollowLanguage),
@@ -4081,6 +4082,49 @@ internal static class Program
         var model = NXProject.Services.WiqlQueryModel.Parse(wiql);
         if (!(!model.Editable)) throw new Exception("WHERE com parenteses NAO pode virar editor visual");
         if (!(model.NotEditableReason.Length > 0)) throw new Exception("deveria dizer por que nao e editavel");
+    }
+
+    /// <summary>
+    /// Toda chave PostTask_ usada nas telas existe nos DOIS idiomas. Chave que falta nao quebra o
+    /// build: o AppStrings devolve o proprio nome da chave, e a v1.2.0.30 saiu com o menu dos
+    /// Postites mostrando "PostTask_HideAll" no lugar do texto.
+    /// </summary>
+    private static void PostTaskStringsExistInBothLanguages()
+    {
+        static string? FindUp(string rel)
+        {
+            var dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir != null)
+            {
+                var p = Path.Combine(dir.FullName, rel.Replace('/', Path.DirectorySeparatorChar));
+                if (File.Exists(p)) return p;
+                dir = dir.Parent;
+            }
+            return null;
+        }
+        var sources = new[]
+        {
+            "NXProject.Community/Views/PostTaskWindow.cs", "NXProject.Community/Views/PostTasks.cs",
+            "NXProject.Community/Views/TfsSprintWindow.xaml.cs", "NXProject.Community/Views/TfsSprintWindow.xaml"
+        }.Select(FindUp).ToList();
+        if (sources.Any(s => s == null)) return; // fora do checkout (ex.: rodando do zip)
+
+        var used = new HashSet<string>();
+        foreach (var src in sources)
+            foreach (System.Text.RegularExpressions.Match m in
+                     System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(src!), "\"(PostTask_[A-Za-z]+)\"|\\{DynamicResource (PostTask_[A-Za-z]+)\\}"))
+                used.Add(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value);
+        // A cor monta a chave pelo nome (PostTask_Color_ + nome da paleta).
+        foreach (var cor in new[] { "Yellow", "Green", "Pink", "Blue", "Purple", "Orange", "Gray" })
+            used.Add("PostTask_Color_" + cor);
+        AssertTrue(used.Count > 20, "O teste precisa achar as chaves usadas (achou " + used.Count + ").");
+
+        foreach (var rel in new[] { "NXProject.Community/Strings/Strings.pt-BR.xaml", "NXProject.Community/Strings/Strings.en-US.xaml" })
+        {
+            var xaml = File.ReadAllText(FindUp(rel) ?? throw new Exception("Nao achei " + rel));
+            var missing = used.Where(k => !xaml.Contains("x:Key=\"" + k + "\"")).OrderBy(k => k).ToList();
+            AssertTrue(missing.Count == 0, Path.GetFileName(rel) + " sem: " + string.Join(", ", missing));
+        }
     }
 
     private static void StringsHaveNoDuplicateResourceKeys()

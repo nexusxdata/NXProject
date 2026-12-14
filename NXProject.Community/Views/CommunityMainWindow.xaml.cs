@@ -1169,7 +1169,7 @@ namespace NXProject.Views
         /// Destino da ABA que abriu o board (DevOps ou GitProject). Null quando o pedido veio da
         /// aba Principal ou do menu: aí vale a escolha anterior, como antes.
         /// </param>
-        private void OpenTaskBoard(bool silent, NxBackendKind? destinoFixo = null)
+        private NXProject.Views.TfsSprintWindow? OpenTaskBoard(bool silent, NxBackendKind? destinoFixo = null)
         {
             var conn = NXProject.Services.TfsConnectionStore.Load("NXProject.Community");
             // A conexão exigida é a do destino pedido. Cobrar o PAT do DevOps para abrir o board
@@ -1182,7 +1182,7 @@ namespace NXProject.Views
                     if (!silent)
                         MessageBox.Show(this, AppStrings.Get("Git_SyncNoConn"),
                             "NXProject", MessageBoxButton.OK, MessageBoxImage.Information);
-                    return;
+                    return null;
                 }
             }
             else if (string.IsNullOrWhiteSpace(conn.OrganizationUrl) || string.IsNullOrWhiteSpace(conn.TeamProject)
@@ -1191,7 +1191,7 @@ namespace NXProject.Views
                 if (!silent)
                     MessageBox.Show(this, AppStrings.Get("Query_LoadError", AppStrings.Get("Menu_View_DevOpsConfig")),
                         "NXProject", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
+                return null;
             }
             var vm = DataContext as MainViewModel;
             // FlatTasks já está na ordem da árvore do cronograma: leva a LISTA (ordem) além do
@@ -1223,10 +1223,19 @@ namespace NXProject.Views
                 vm.Project.IsDirty = true;
                 vm.SaveProjectCommand.Execute(null);
             }
-            new NXProject.Views.TfsSprintWindow(scheduleIds, FocusScheduleTaskByTfsId, preferred,
+            var board = new NXProject.Views.TfsSprintWindow(scheduleIds, FocusScheduleTaskByTfsId, preferred,
                     scheduleOrder, openRootId, vm?.Project, SalvarCronograma, destinoFixo)
-                { Owner = this }.Show();
+                { Owner = this };
+            board.Show();
+            return board;
         }
+
+        /// <summary>
+        /// TaskBoard aberto a pedido do Postite (🎯), já no destino de onde o card veio. Devolve
+        /// null quando o destino não tem conexão — o aviso de sempre já foi mostrado.
+        /// </summary>
+        internal NXProject.Views.TfsSprintWindow? OpenTaskBoardFor(NxBackendKind kind)
+            => OpenTaskBoard(silent: false, kind);
 
         // Foca (seleciona + rola até) a atividade do cronograma com o TfsId dado.
         private void FocusScheduleTaskByTfsId(int tfsId)

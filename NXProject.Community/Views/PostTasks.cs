@@ -300,6 +300,27 @@ namespace NXProject.Views
             finally { w.SetBusy(false); }
         }
 
+        /// <summary>
+        /// 🎯 do Postite: o NXProject volta (inclusive da bandeja), no TaskBoard do destino do
+        /// card, com o card à vista e destacado. Board do mesmo destino já aberto é reaproveitado —
+        /// abrir outro duplicaria filtros, pendências e a carga do servidor.
+        /// </summary>
+        public static async Task OpenInTaskBoardAsync(PostTaskWindow w)
+        {
+            ShowApp();
+            var kind = w.Note.Kind;
+            var c = w.Note.Content;
+            var board = Application.Current.Windows.OfType<TfsSprintWindow>().FirstOrDefault(b => b.Backend == kind);
+            if (board == null)
+            {
+                var main = Application.Current.Windows.OfType<CommunityMainWindow>().FirstOrDefault(m => m.IsVisible);
+                board = main?.OpenTaskBoardFor(kind);
+                if (board == null) { w.SetStatus(AppStrings.Get("PostTask_BoardNotOpened"), error: true); return; }
+            }
+            try { await board.FocusTaskAsync(c.Id, c.IterationPath); }
+            catch (Exception ex) { w.SetStatus(ex.Message, error: true); }
+        }
+
         public static async Task OpenInBrowserAsync(PostTaskWindow w)
         {
             var (src, why) = SourceFor(w.Note);
