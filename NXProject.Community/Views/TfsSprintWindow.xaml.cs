@@ -2325,7 +2325,7 @@ namespace NXProject.Views
             var effStState = "";
             if (kind == "Story" && id > 0 && StoryById(id) is { } srow)
             {
-                storyStates = _board?.States?.ToList();
+                storyStates = _board?.StoryStateOptions();
                 effStState = EffStoryState(srow);
             }
             else if ((kind == "Feature" || kind == "Epic") && id > 0)
@@ -6097,7 +6097,7 @@ namespace NXProject.Views
             List<string> states)
         {
             var stories = EffectiveStories().Select(x => x.Story).Where(StoryPasses).ToList();
-            var storyStates = TfsImportService.OrderTaskboardStates(states.Concat(stories.Select(EffStoryState)));
+            var storyStates = TfsImportService.OrderTaskboardStates((_board?.StoryStateOptions() ?? states).Concat(stories.Select(EffStoryState)));
             if (storyStates.Count == 0) storyStates = states;
             // Feature/EPIC/Project que estao NA SPRINT sem Story sua visivel: ocupam a coluna do
             // seu tipo como linha propria (placeholder), nunca como card de estado.

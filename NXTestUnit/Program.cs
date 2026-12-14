@@ -104,6 +104,8 @@ internal static class Program
         ("Postite: toda chave de texto usada existe em pt-BR e en-US (senao a tela mostra o nome da chave)", PostTaskStringsExistInBothLanguages),
         ("Descricao DevOps: conferencia ignora espacos/HTML e conta imagens (gravacao do board e do Postite)", DevOpsDescriptionSignalIgnoresMarkup),
         ("TaskBoard: colunas de estado na ordem canonica (desconhecido ao fim)", TaskboardStatesAreOrderedCanonically),
+        ("TaskBoard DevOps: estados da Task e da Story vem do processo, nao de lista fixa", DevOpsBoardStatesComeFromProcess),
+        ("TaskBoard GitProject: estados da Task e da Story vem do Status do projeto", GitProjectBoardStatesComeFromProject),
         ("Processos DevOps: estados de Agile, Scrum e CMMI sao reconhecidos", DevOpsProcessStatesAreRecognized),
         ("Idioma: mensagem de servico sai em PT ou EN conforme o idioma do app", ServiceMessagesFollowLanguage),
         ("TaskBoard: tag Doing/Done troca preservando as demais (andamento)", DoingTagMergePreservesOtherTags),
@@ -782,6 +784,13 @@ internal static class Program
         var board = await NXProject.Services.TfsImportService.BuildSprintBoardAsync(cfg, paths);
 
         Console.WriteLine($"{board.Stories.Count} linha(s) no board.");
+        // Colunas: o que o processo do DevOps declarou (Task e Story) — é o que a tela mostra.
+        Console.WriteLine("Colunas da Task : " + string.Join(" | ", board.States));
+        Console.WriteLine("Estados da Story: " + string.Join(" | ", board.StoryStateOptions()));
+        Console.WriteLine("Estados nos cards (Task): " + string.Join(" | ",
+            board.Stories.SelectMany(s => s.Tasks).Select(t => t.State).Distinct()));
+        Console.WriteLine("Estados nos cards (Story): " + string.Join(" | ",
+            board.Stories.Select(s => s.State).Distinct()));
         Console.WriteLine();
         Console.WriteLine("Story                         | Projeto         | Grupo           | EPIC            | Feature");
         Console.WriteLine(new string('-', 110));
@@ -2188,6 +2197,112 @@ internal static class Program
                 throw new Exception("Erro de formatacao deve devolver o modelo, nao lancar.");
         }
         finally { NXProject.Services.NxText.Language = anterior; }
+    }
+
+    /// <summary>
+    /// Servidor DevOps falso: responde a carga do board e registra o que foi pedido. Processo com
+    /// estados que NAO existem no NXProject ("Backlog", "Fazendo"...) — se alguma lista fixa
+    /// (New/Active/Closed) vazar para as colunas, o teste pega.
+    /// </summary>
+    private sealed class FakeDevOpsHandler : System.Net.Http.HttpMessageHandler
+    {
+        public bool StatesFail { get; init; }
+        public List<string> Urls { get; } = new();
+
+        protected override System.Threading.Tasks.Task<System.Net.Http.HttpResponseMessage> SendAsync(
+            System.Net.Http.HttpRequestMessage request, System.Threading.CancellationToken ct)
+        {
+            var url = request.RequestUri!.AbsoluteUri; // AbsoluteUri mantem o %20 ("User%20Story")
+            lock (Urls) Urls.Add(url);
+            static string States(params (string Name, string Cat)[] s) =>
+                "{\"value\":[" + string.Join(",", s.Select(x => $"{{\"name\":\"{x.Name}\",\"category\":\"{x.Cat}\"}}")) + "]}";
+
+            var status = System.Net.HttpStatusCode.OK;
+            string body;
+            if (url.Contains("/states", StringComparison.OrdinalIgnoreCase) && StatesFail)
+            { status = System.Net.HttpStatusCode.InternalServerError; body = "{}"; }
+            else if (url.Contains("/workitemtypes/Task/states", StringComparison.OrdinalIgnoreCase))
+                body = States(("Backlog", "Proposed"), ("Fazendo", "InProgress"), ("Em Revisao", "InProgress"),
+                              ("Feito", "Completed"), ("Removido", "Removed"));
+            else if (url.Contains("/workitemtypes/User%20Story/states", StringComparison.OrdinalIgnoreCase))
+                body = States(("Proposta", "Proposed"), ("Em Analise", "InProgress"), ("Aguardando Cliente", "InProgress"),
+                              ("Entregue", "Completed"), ("Removido", "Removed"));
+            else if (url.Contains("/wiql", StringComparison.OrdinalIgnoreCase))
+                body = "{\"workItems\":[{\"id\":101},{\"id\":201}]}";
+            else if (url.Contains("workitemsbatch", StringComparison.OrdinalIgnoreCase))
+                body = "{\"value\":["
+                    + "{\"id\":101,\"fields\":{\"System.WorkItemType\":\"Task\",\"System.State\":\"Backlog\",\"System.Title\":\"T1\",\"System.Parent\":201,\"System.IterationPath\":\"P\\\\S1\"}},"
+                    + "{\"id\":201,\"fields\":{\"System.WorkItemType\":\"User Story\",\"System.State\":\"Proposta\",\"System.Title\":\"H1\",\"System.IterationPath\":\"P\\\\S1\"}}]}";
+            else
+                body = "{\"value\":[],\"count\":0,\"workItems\":[]}";
+
+            return System.Threading.Tasks.Task.FromResult(new System.Net.Http.HttpResponseMessage(status)
+            { Content = new System.Net.Http.StringContent(body, System.Text.Encoding.UTF8, "application/json") });
+        }
+    }
+
+    private static void DevOpsBoardStatesComeFromProcess()
+    {
+        var opts = new NXProject.Services.TfsConnectionOptions
+        {
+            // Organizacao exclusiva do teste: o cache de campos e por organizacao.
+            OrganizationUrl = "https://fake-devops.nxtest/org-" + Guid.NewGuid().ToString("N"),
+            TeamProject = "P", PersonalAccessToken = "pat-falso"
+        };
+        string[] fixos = { "New", "Active", "Closed", "Resolved" };
+
+        var fake = new FakeDevOpsHandler();
+        TfsImportService.SprintBoard board;
+        using (TfsImportService.UseHttpForTests(fake))
+            board = TfsImportService.BuildSprintBoardAsync(opts, new[] { "P\\S1" }).GetAwaiter().GetResult();
+
+        // Task: as colunas sao EXATAMENTE os estados do processo — inclusive os sem card.
+        var task = board.States;
+        foreach (var e in new[] { "Backlog", "Fazendo", "Em Revisao", "Feito" })
+            if (!task.Contains(e)) throw new Exception($"Coluna '{e}' do processo faltou na Task: {string.Join(" | ", task)}");
+        if (task.Contains("Removido")) throw new Exception("Estado da categoria Removed nao vira coluna.");
+        if (task.Any(fixos.Contains)) throw new Exception("Lista fixa do NXProject vazou nas colunas da Task: " + string.Join(" | ", task));
+        if (!fake.Urls.Any(u => u.Contains("/workitemtypes/Task/states", StringComparison.OrdinalIgnoreCase)))
+            throw new Exception("A carga nao consultou os estados da Task no DevOps.");
+
+        // Story: estados do TIPO da Story da sprint (User Story), nao os da Task nem fixos.
+        var story = board.StoryStateOptions();
+        foreach (var e in new[] { "Proposta", "Em Analise", "Aguardando Cliente", "Entregue" })
+            if (!story.Contains(e)) throw new Exception($"Estado '{e}' do processo faltou na Story: {string.Join(" | ", story)}");
+        if (story.Contains("Removido")) throw new Exception("Estado Removed nao e oferecido a Story.");
+        if (story.Any(fixos.Contains)) throw new Exception("Lista fixa do NXProject vazou nos estados da Story: " + string.Join(" | ", story));
+        if (!fake.Urls.Any(u => u.Contains("/workitemtypes/User%20Story/states", StringComparison.OrdinalIgnoreCase)))
+            throw new Exception("A carga nao consultou os estados da Story no DevOps.");
+
+        // Servidor sem resposta de estados: sobra so o que os cards tem — e nunca uma lista inventada.
+        var semEstados = new FakeDevOpsHandler { StatesFail = true };
+        using (TfsImportService.UseHttpForTests(semEstados))
+            board = TfsImportService.BuildSprintBoardAsync(opts, new[] { "P\\S1" }).GetAwaiter().GetResult();
+        if (board.States.Count != 1 || board.States[0] != "Backlog")
+            throw new Exception("Sem resposta do processo, as colunas deveriam ser so as dos cards: " + string.Join(" | ", board.States));
+        if (board.StoryStateOptions().Any(fixos.Contains))
+            throw new Exception("Sem resposta do processo, a Story nao pode ganhar estados fixos.");
+    }
+
+    private static void GitProjectBoardStatesComeFromProject()
+    {
+        var o = new NXProject.Services.GitProjectOptions();
+        var itens = new List<NXProject.Services.GitProjectItem>
+        {
+            new() { Number = 1, Title = "H1", IssueType = "Story", Status = "Fila" }
+        };
+        // "Em Revisao" e "Entregue" existem no Status do projeto mas nenhum item esta neles.
+        var snap = new NXProject.Services.GitProjectClient.ProjectSnapshot(
+            "P", "B", new List<NXProject.Services.GitIteration>(), itens, new List<string>())
+        { StatusOptions = new[] { "Fila", "Fazendo", "Em Revisao", "Entregue" } };
+
+        var board = NXProject.Services.GitProjectBoardService.Build(snap, o);
+        var esperado = new[] { "Fila", "Fazendo", "Em Revisao", "Entregue" };
+        if (!board.States.SequenceEqual(esperado))
+            throw new Exception("Colunas da Task deveriam ser o Status do projeto, na ordem dele: " + string.Join(" | ", board.States));
+        // No GitHub, Story e Task dividem o mesmo campo Status.
+        if (!board.StoryStateOptions().SequenceEqual(esperado))
+            throw new Exception("Estados da Story deveriam ser o Status do projeto: " + string.Join(" | ", board.StoryStateOptions()));
     }
 
     private static void TaskboardStatesAreOrderedCanonically()

@@ -9,6 +9,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Testes trocam o HTTP do DevOps por um servidor falso (TfsImportService.UseHttpForTests). -->
+    <InternalsVisibleTo Include="NXTestUnit" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Compile Remove="Controls\**\*.cs" />
     <Compile Remove="ViewModels\**\*.cs" />
     <None Remove="Themes\**\*.xaml" />

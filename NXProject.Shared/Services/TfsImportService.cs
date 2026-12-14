@@ -31,7 +31,23 @@ namespace NXProject.Services
     public static class TfsImportService
     {
         private const string ApiVersion = "api-version=6.0";
-        private static readonly HttpClient Http = new();
+        private static readonly HttpClient DefaultHttp = new();
+        private static HttpClient Http = DefaultHttp;
+
+        /// <summary>
+        /// Só para teste: troca o HTTP por um servidor falso, para provar o que a carga PEDE ao
+        /// DevOps (ex.: os estados vêm do processo, não de uma lista fixa). Dispose restaura.
+        /// </summary>
+        internal static IDisposable UseHttpForTests(HttpMessageHandler handler)
+        {
+            Http = new HttpClient(handler);
+            return new RestoreHttp();
+        }
+
+        private sealed class RestoreHttp : IDisposable
+        {
+            public void Dispose() => Http = DefaultHttp;
+        }
 
         public sealed record OnlineChildTaskInfo(
             int Id,
@@ -484,6 +500,46 @@ namespace NXProject.Services
             return map;
         }
 
+        /// <summary>
+        /// Estados que o processo do projeto dá a um tipo (Task no Agile: New/Active/Closed; no
+        /// Scrum: To Do/In Progress/Done; a Story tem os dela), sem os da categoria Removed — o
+        /// board não mostra removidos. Lido a cada carga: estado criado no DevOps aparece sozinho.
+        /// Falha de rede ou permissão devolve vazio: o board segue com os estados vistos nos cards.
+        /// </summary>
+        private static async Task<System.Collections.Generic.List<string>> LoadTypeStatesAsync(
+            string orgBase, string escapedProject, System.Net.Http.Headers.AuthenticationHeaderValue? auth,
+            string type, CancellationToken ct)
+        {
+            var list = new System.Collections.Generic.List<string>();
+            try
+            {
+                var url = $"{orgBase}/{escapedProject}/_apis/wit/workitemtypes/{Uri.EscapeDataString(type)}/states?{QueryApiVersion}";
+                using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                req.Headers.Authorization = auth;
+                using var resp = await Http.SendAsync(req, ct);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    BoardLog.Write($"    estados de {type}: HTTP {(int)resp.StatusCode} — so os vistos nos cards.");
+                    return list;
+                }
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+                if (doc.RootElement.TryGetProperty("value", out var vals) && vals.ValueKind == JsonValueKind.Array)
+                    foreach (var s in vals.EnumerateArray())
+                    {
+                        var name = s.TryGetProperty("name", out var np) ? np.GetString() ?? "" : "";
+                        var cat = s.TryGetProperty("category", out var cp) ? cp.GetString() ?? "" : "";
+                        if (name.Length > 0 && !string.Equals(cat, "Removed", StringComparison.OrdinalIgnoreCase))
+                            list.Add(name);
+                    }
+                BoardLog.Write($"    estados de {type} no processo: " + string.Join(", ", list));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                BoardLog.Write($"    estados de {type}: falhou (" + ex.Message + ") — so os vistos nos cards.");
+            }
+            return list;
+        }
+
         /// <summary>Resolve os ids raiz dos projetos do portfólio do NX a partir dos títulos
         /// cadastrados (PortfolioProjectConfigs.ProjectName). Só os que existem no DevOps entram.</summary>
         public static async Task<System.Collections.Generic.List<int>> ResolvePortfolioRootIdsAsync(
@@ -745,6 +801,18 @@ namespace NXProject.Services
             /// Não são cards de estado — no board ocupam a coluna do seu tipo. Ficam separados das
             /// Stories para não entrar em filtros, contagens e sincronização como se fossem Story.</summary>
             public System.Collections.Generic.List<SprintLevelItem> LevelItems { get; init; } = new();
+
+            /// <summary>Estados da Story no destino (DevOps: os do processo, lidos a cada carga).
+            /// Vazio = o destino não informa; quem usa cai nos estados do board.</summary>
+            public System.Collections.Generic.List<string> StoryStates { get; init; } = new();
+
+            /// <summary>
+            /// Estados oferecidos à Story (colunas da visão Projeto &amp; Story e seletor do card):
+            /// os da Story no destino; sem eles (GitProject, onde Story e Task dividem o Status do
+            /// projeto), os do board. Nunca uma lista fixa do NXProject.
+            /// </summary>
+            public System.Collections.Generic.List<string> StoryStateOptions() =>
+                StoryStates.Count > 0 ? StoryStates.ToList() : States.ToList();
         }
 
         /// <summary>Feature, EPIC ou Project atribuído à sprint. <c>Kind</c> é o nível já
@@ -892,6 +960,8 @@ namespace NXProject.Services
                         + " AND [System.State] <> 'Removed'";
             var wiql = JsonSerializer.Serialize(new { query });
             var wiqlUrl = $"{ctx.OrgBase}/{proj}/_apis/wit/wiql?{QueryApiVersion}";
+            // Em paralelo com a carga: os estados que o processo dá à Task viram colunas.
+            var taskTypeStatesTask = LoadTypeStatesAsync(ctx.OrgBase, proj, ctx.Authorization, "Task", ct);
             var wiqlWatch = System.Diagnostics.Stopwatch.StartNew();
             using (var req = new HttpRequestMessage(HttpMethod.Post, wiqlUrl)
             { Content = new StringContent(wiql, Encoding.UTF8, "application/json") })
@@ -920,6 +990,9 @@ namespace NXProject.Services
             var tasks = new System.Collections.Generic.List<SprintTaskCard>();
             var people = new System.Collections.Generic.SortedSet<string>(StringComparer.CurrentCultureIgnoreCase);
             var statesSeen = new System.Collections.Generic.HashSet<string>();
+            // Tipo de Story da sprint (User Story, Product Backlog Item, Requirement...): é dele
+            // que se pedem os estados da Story ao processo.
+            var storyTypesSeen = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             // Pedacos de 100 EM PARALELO: numa tirada so de 143 itens o batch custava ~870ms, e o
             // tempo e de rede/payload, nao de CPU. As respostas so sao lidas depois, na ordem.
@@ -983,6 +1056,7 @@ namespace NXProject.Services
                     var id = idp.GetInt32();
                     var type = S("System.WorkItemType");
                     var state = S("System.State");
+                    if (IsStoryType(type)) storyTypesSeen.Add(type);
                     var who = S("System.AssignedTo");
                     if (!string.IsNullOrWhiteSpace(who)) people.Add(who);
                     // Criacao e ultima troca de estado: campos do proprio work item (nao e
@@ -1379,16 +1453,24 @@ namespace NXProject.Services
                 });
             }
 
-            // 4) Colunas por estado, na ordem canônica.
-            var states = OrderTaskboardStates(statesSeen);
+            // 4) Colunas por estado, na ordem canônica. Os estados da Task no processo entram
+            // mesmo sem card neles: só com os estados vistos, sprint toda em New tinha uma coluna
+            // só e não havia para onde arrastar.
+            var states = OrderTaskboardStates(statesSeen.Concat(await taskTypeStatesTask));
             if (states.Count == 0) states.Add("New");
+            // Estados da Story no processo: a visão Projeto & Story e o seletor de estado da Story
+            // oferecem todos, mesmo os que nenhuma Story da sprint tem agora.
+            var storyTypeStates = (await Task.WhenAll(storyTypesSeen.Select(t =>
+                    LoadTypeStatesAsync(ctx.OrgBase, proj, ctx.Authorization, t, ct))))
+                .SelectMany(x => x).ToList();
+            var storyStates = OrderTaskboardStates(storyTypeStates.Concat(stories.Select(x => x.State)));
 
             BoardLog.Write($"    board montado: {stories.Count} linha(s) | sem Feature: "
                 + $"{stories.Count(x => x.FeatureId <= 0)} | sem EPIC: {stories.Count(x => x.FeatureEpicId <= 0)}"
                 + $" | em EPIC_GROUP: {stories.Count(x => x.FeatureEpicGroupId > 0)}");
             BoardLog.Write("=== TaskBoard: carga concluida.");
 
-            return new SprintBoard(states, stories, people.ToList()) { LevelItems = levelItems };
+            return new SprintBoard(states, stories, people.ToList()) { LevelItems = levelItems, StoryStates = storyStates };
         }
 
         // Nomes de exibicao dos campos customizados procurados, na ordem de
