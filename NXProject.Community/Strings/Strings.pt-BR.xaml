@@ -2251,6 +2251,7 @@ Os campos são criados no projeto, não nas issues, e podem ser removidos pela t
     <sys:String x:Key="Backlogs_MovedTag">➡ movido, falta gravar</sys:String>
     <sys:String x:Key="Backlogs_MoveMarkedCount">✂ {0} marcado(s) para mover — clique com o botão direito no destino</sys:String>
     <sys:String x:Key="Backlogs_MovePendingCount">{0} movido(s): clique em Salvar para gravar</sys:String>
+    <sys:String x:Key="Backlogs_StatePending">Mudança de estado ainda não gravada (no servidor: {0}). Clique em Salvar para gravar.</sys:String>
     <sys:String x:Key="Backlogs_SaveTip">Grava tudo o que está pendente, aqui e no TaskBoard (a fila é a mesma do botão Salvar de lá).</sys:String>
     <sys:String x:Key="Backlogs_MoveBusy">O TaskBoard está carregando ou gravando. Espere terminar e tente de novo.</sys:String>
     <sys:String x:Key="Backlog_Title">Backlog (Azure DevOps)</sys:String>

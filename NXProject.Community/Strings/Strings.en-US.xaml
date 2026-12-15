@@ -1042,6 +1042,7 @@
     <sys:String x:Key="Backlogs_MovedTag">➡ moved, not saved</sys:String>
     <sys:String x:Key="Backlogs_MoveMarkedCount">✂ {0} marked to move — right-click the destination</sys:String>
     <sys:String x:Key="Backlogs_MovePendingCount">{0} moved: click Save to store</sys:String>
+    <sys:String x:Key="Backlogs_StatePending">State change not saved yet (on the server: {0}). Click Save to store it.</sys:String>
     <sys:String x:Key="Backlogs_SaveTip">Saves everything pending, here and in the TaskBoard (same queue as its Save button).</sys:String>
     <sys:String x:Key="Backlogs_MoveBusy">The TaskBoard is loading or saving. Wait for it to finish and try again.</sys:String>
     <sys:String x:Key="Backlog_Title">Backlog (Azure DevOps)</sys:String>

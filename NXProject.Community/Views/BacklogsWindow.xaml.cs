@@ -51,6 +51,7 @@ namespace NXProject.Views
         private readonly Func<IReadOnlyCollection<int>, bool>? _undoMove;
         private readonly Func<int>? _pendingCount;
         private readonly Func<Task<bool>>? _save;
+        private readonly Func<int, string?>? _pendingState;
         private bool _saving;
 
         /// <summary>A lista como veio do destino; a árvore é ela mais os moves pendentes.</summary>
@@ -90,7 +91,8 @@ namespace NXProject.Views
             Func<IReadOnlyList<NxBacklogMove>, bool>? move = null,
             Func<IReadOnlyCollection<int>, bool>? undoMove = null,
             Func<int>? pendingCount = null,
-            Func<Task<bool>>? save = null)
+            Func<Task<bool>>? save = null,
+            Func<int, string?>? pendingState = null)
         {
             InitializeComponent();
             _source = source;
@@ -111,6 +113,7 @@ namespace NXProject.Views
             _undoMove = undoMove;
             _pendingCount = pendingCount;
             _save = save;
+            _pendingState = pendingState;
             if (_save == null) SaveBtn.Visibility = Visibility.Collapsed;
             PendingCountChanged();
             _view = viewState ?? new NxBacklogViewState();
@@ -208,7 +211,7 @@ namespace NXProject.Views
                     && cores.Count == _typeColors.Count && !cores.Except(_typeColors).Any();
                 var redesenha = !igual || !SameMoves();
                 if (redesenha) Show(items, cores);
-                else UpdateStatus();
+                else { UpdateStatus(); PendingStatesChanged(); }
                 LogPerf("BackLogs.Load", relogio, items.Count, (redesenha ? "redesenhou | " : "nada mudou | ") + servidor);
             }
             catch (Exception ex)
@@ -506,7 +509,6 @@ namespace NXProject.Views
             {
                 Icon = TypeIcons.Geometry(it.Type, IconIdOf(it.Type)),
                 IconBrush = TypeBrush(it.Type),
-                StateBrush = _stateBrush(it.State ?? ""),
                 ParentTitle = pai?.Title ?? "",
                 ParentIcon = pai == null ? null : TypeIcons.Geometry(pai.Type, IconIdOf(pai.Type)),
                 ParentIconBrush = pai == null ? Brushes.Transparent : TypeBrush(pai.Type),
@@ -521,7 +523,23 @@ namespace NXProject.Views
                     ? Visibility.Visible : Visibility.Collapsed
             };
             ShowMoveState(row);
+            ShowState(row);
             return row;
+        }
+
+        /// <summary>Trocaram (ou reverteram) um estado na fila: acerta as linhas, sem refazer a lista.</summary>
+        public void PendingStatesChanged()
+        {
+            foreach (var r in _rows) ShowState(r);
+        }
+
+        /// <summary>Estado da linha: o que está na fila, em laranja como no TaskBoard, ou o do servidor.</summary>
+        private void ShowState(Row row)
+        {
+            var pendente = _pendingState?.Invoke(row.Node.Item.BoardId);
+            var estado = pendente ?? row.Node.Item.State ?? "";
+            row.SetState(estado, _stateBrush(estado), pendente != null ? MovedBrush : SystemColors.ControlTextBrush,
+                pendente != null ? AppStrings.Get("Backlogs_StatePending", row.Node.Item.State ?? "") : null);
         }
 
         // ── Marcar e mover ───────────────────────────────────────────────────
@@ -845,7 +863,17 @@ namespace NXProject.Views
             // O Grupo de EPIC é um EPIC no servidor; quem o distingue é o EPIC_TYPE.
             public string Type => NxLevelMap.IsEpicGroup(Node.Item.EpicType)
                 ? AppStrings.Get("Backlogs_EpicGroup") : Node.Item.Type ?? "";
-            public string State => Node.Item.State ?? "";
+            public string State { get; private set; } = "";
+            public Brush StateBrush { get; private set; } = Brushes.Gray;
+            public Brush StateTextBrush { get; private set; } = Brushes.Black;
+            public string? StateTip { get; private set; }
+            public void SetState(string state, Brush brush, Brush textBrush, string? tip)
+            {
+                if (state == State && tip == StateTip) return;
+                (State, StateBrush, StateTextBrush, StateTip) = (state, brush, textBrush, tip);
+                foreach (var p in new[] { nameof(State), nameof(StateBrush), nameof(StateTextBrush), nameof(StateTip) })
+                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(p));
+            }
             public string AssignedTo => Node.Item.AssignedTo ?? "";
             public string Effort => Node.Item.Effort ?? "";
             public string Completed => Node.Item.CompletedHours ?? "";
@@ -855,7 +883,6 @@ namespace NXProject.Views
 
             public Geometry? Icon { get; init; }
             public Brush IconBrush { get; init; } = Brushes.Gray;
-            public Brush StateBrush { get; init; } = Brushes.Gray;
             public string ParentTitle { get; init; } = "";
             public Geometry? ParentIcon { get; init; }
             public Brush ParentIconBrush { get; init; } = Brushes.Transparent;

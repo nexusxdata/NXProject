@@ -110,6 +110,7 @@ internal static class Program
         ("BackLogs: mover no Projeto Local troca o pai e acerta o nivel dos filhos", BacklogsMoveLocalFixesLevels),
         ("BackLogs: raiz inexistente no DevOps nao derruba os outros projetos", BacklogsMissingRootDoesNotFailAll),
         ("BackLogs: traz os projetos da lista, como o botao Projeto do TaskBoard", BacklogsUsesProjectListLikeTaskBoard),
+        ("Editar card: estados do destino mais o atual, sem repetir", EditStateOptionsKeepCurrent),
         ("BackLogs: le do DevOps so os campos da tela que existem na organizacao", BacklogsReadsOnlyExistingScreenFields),
         ("BackLogs: toda chave de texto usada existe em pt-BR e en-US", BacklogsStringsExistInBothLanguages),
         ("BackLogs: reabrir volta o que estava aberto; item excluido no servidor deixa o pai recolhido", BacklogsReopenRemembersExpansion),
@@ -2443,6 +2444,15 @@ internal static class Program
             if (!fake.LoteDosItens.Contains(c)) throw new Exception($"O lote deveria pedir {c}: {fake.LoteDosItens}");
         foreach (var c in new[] { "expand", "System.Description", "BacklogPriority" })
             if (fake.LoteDosItens.Contains(c)) throw new Exception($"O lote nao deveria citar {c}: {fake.LoteDosItens}");
+    }
+
+    private static void EditStateOptionsKeepCurrent()
+    {
+        string Opcoes(string? atual) => string.Join(",",
+            TfsImportService.StateOptionsWith(new[] { "New", "Active", "Closed" }, atual));
+        AssertEqual("New,Active,Closed", Opcoes("active"), "Atual ja na lista, com outra caixa");
+        AssertEqual("Resolved,New,Active,Closed", Opcoes("Resolved"), "Atual fora da lista entra");
+        AssertEqual("New,Active,Closed", Opcoes(""), "Sem estado: nada a acrescentar");
     }
 
     /// <summary>Maquina nova: a lista de projetos vem completa e o Portfolio local tem um so. O

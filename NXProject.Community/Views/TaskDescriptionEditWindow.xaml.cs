@@ -122,6 +122,26 @@ namespace NXProject.Views
         private readonly double? _initialEstimate;
         private readonly double? _initialCompleted;
         private bool _doneVisible;
+        /// <summary>HH Realizado que a tela sugeriu ao encerrar; vazio = nada sugerido.</summary>
+        private string _doneSuggested = "";
+
+        /// <summary>
+        /// Encerrar exige HH Realizado. Vazio, sugere o Estimado aqui mesmo, à vista para corrigir:
+        /// pelo BackLogs o card não está na tela, e a sugestão do arrasto passaria despercebida.
+        /// </summary>
+        private void SuggestDoneHours()
+        {
+            var encerra = StateCombo.SelectedItem is string s && TfsSprintWindow.IsClosedState(s);
+            if (encerra && DoneHoursBox.Text.Trim() is "" or "0")
+                DoneHoursBox.Text = _doneSuggested = EstHoursBox.Text.Trim();
+            else if (!encerra && _doneSuggested.Length > 0)
+            {
+                // Desistiu de encerrar: desfaz só o que a tela colocou.
+                if (DoneHoursBox.Text.Trim() == _doneSuggested)
+                    DoneHoursBox.Text = _initialCompleted?.ToString("0.##") ?? "";
+                _doneSuggested = "";
+            }
+        }
         private readonly Action? _onTramite;
 
         /// <summary>
@@ -365,7 +385,9 @@ namespace NXProject.Views
                 StateEnabled = true;
                 StatePanel.Visibility = Visibility.Visible;
                 foreach (var s in states) StateCombo.Items.Add(s);
-                if (StateCombo.Items.Contains(_initialState)) StateCombo.SelectedItem = _initialState;
+                StateCombo.SelectedItem = states.FirstOrDefault(s => string.Equals(s, _initialState, StringComparison.OrdinalIgnoreCase));
+                if (objectKind == "Task" && HoursEnabled)
+                    StateCombo.SelectionChanged += (_, _) => SuggestDoneHours();
             }
 
             _initialBlocked = currentBlocked;

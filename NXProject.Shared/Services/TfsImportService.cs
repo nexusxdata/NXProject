@@ -518,6 +518,19 @@ namespace NXProject.Services
         }
 
         /// <summary>
+        /// Estados oferecidos na edição de um item: os do destino mais o atual, que pode não estar
+        /// entre eles (estado retirado do processo). Sem ele a tela abriria com o campo em branco.
+        /// </summary>
+        public static System.Collections.Generic.List<string> StateOptionsWith(
+            System.Collections.Generic.IEnumerable<string> states, string? current)
+        {
+            var list = states.ToList();
+            if (!string.IsNullOrWhiteSpace(current) && !list.Contains(current, StringComparer.OrdinalIgnoreCase))
+                list.Insert(0, current);
+            return list;
+        }
+
+        /// <summary>
         /// Estados que o processo do projeto dá a um tipo (Task no Agile: New/Active/Closed; no
         /// Scrum: To Do/In Progress/Done; a Story tem os dela), sem os da categoria Removed — o
         /// board não mostra removidos. Lido a cada carga: estado criado no DevOps aparece sozinho.

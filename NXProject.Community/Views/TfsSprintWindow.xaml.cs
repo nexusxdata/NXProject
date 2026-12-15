@@ -622,7 +622,7 @@ namespace NXProject.Views
             catch { }
         }
 
-        private static bool IsClosedState(string s) =>
+        internal static bool IsClosedState(string s) =>
             s.Equals("Closed", StringComparison.OrdinalIgnoreCase)
             || s.Equals("Done", StringComparison.OrdinalIgnoreCase)
             || s.Equals("Completed", StringComparison.OrdinalIgnoreCase);
@@ -2287,7 +2287,7 @@ namespace NXProject.Views
             return null;
         }
 
-        private async Task EditDescriptionAsync(int id, string title, string currentOwner = "", string kind = "Story", string currentIteration = "")
+        private async Task EditDescriptionAsync(int id, string title, string currentOwner = "", string kind = "Story", string currentIteration = "", string listState = "")
         {
             if (!_caps.EditItem)
             {
@@ -2323,7 +2323,7 @@ namespace NXProject.Views
                 est = _estPending.TryGetValue(id, out var ep) ? ep : detalhes.EstimateHours;
                 done = _donePending.TryGetValue(id, out var dp) ? dp : detalhes.CompletedHours;
                 // Estado EFETIVO (considera arrasto pendente p/ Closed) → libera o HH Realizado.
-                hState = _cardById.TryGetValue(id, out var cardH) ? EffState(cardH) : detalhes.State;
+                hState = CardOf(id) is { } cardH ? EffState(cardH) : detalhes.State;
             }
             // Sprint editável em TODOS os níveis: Task, Story, Feature e EPIC. A Feature/EPIC
             // também mora numa sprint no DevOps, e é por ela que o board decide o que carregar —
@@ -2347,20 +2347,32 @@ namespace NXProject.Views
             var curBlocked = id > 0 && EffBlocked(id, curTags);
             // NP so existe na Task (a Story nao leva a tag).
             var curUnplanned = kind == "Task" && id > 0 && EffUnplanned(id, curTags);
-            // Estado editável para Story (na visão Pessoa & Task não há coluna de estado da Story).
-            System.Collections.Generic.IReadOnlyList<string>? storyStates = null;
-            var effStState = "";
-            if (kind == "Story" && id > 0 && StoryById(id) is { } srow)
+            // Estado editável em todos os níveis. Vale o pendente, depois o gravado nesta sessão e
+            // por fim o do servidor: o do board ou, vindo do BackLogs com o item fora das sprints
+            // carregadas, o da consulta ou o da lista.
+            System.Collections.Generic.IReadOnlyList<string>? itemStates = null;
+            var taskCard = kind == "Task" && id > 0 ? CardOf(id) ?? CardOffBoard(id, title, currentOwner, listState, detalhes) : null;
+            var serverState = "";
+            var curState = "";
+            if (id > 0)
             {
-                storyStates = _board?.StoryStateOptions();
-                effStState = EffStoryState(srow);
-            }
-            else if ((kind == "Feature" || kind == "Epic") && id > 0)
-            {
-                // Feature/EPIC: mesma lista de estados do board; o valor atual vem do DevOps
-                // (ou da troca pendente ainda nao gravada).
-                storyStates = _board?.States?.ToList();
-                effStState = EffLevelState(id, LevelStateOf(id, kind));
+                serverState = kind switch
+                {
+                    "Task" => taskCard!.State,
+                    "Story" => StoryById(id)?.State ?? "",
+                    _ => LevelStateOf(id, kind)
+                };
+                if (string.IsNullOrWhiteSpace(serverState))
+                    serverState = string.IsNullOrWhiteSpace(detalhes.State) ? listState : detalhes.State;
+                // Fora do board, a consulta de agora é mais nova que o gravado antes nesta sessão.
+                if (!string.IsNullOrWhiteSpace(detalhes.State))
+                {
+                    if (kind == "Task" && CardOf(id) == null) { _applied.Remove(id); _percApplied.Remove(id); }
+                    else if (kind == "Story" && StoryById(id) == null) _storyStateApplied.Remove(id);
+                }
+                curState = taskCard != null ? EffState(taskCard) : EffLevelState(id, serverState);
+                var doTipo = kind == "Story" ? _board?.StoryStateOptions() : _board?.States;
+                if (doTipo is { Count: > 0 }) itemStates = TfsImportService.StateOptionsWith(doTipo, curState);
             }
             // Troca de Feature: só para Story em New (evita reparent de itens em andamento).
             System.Collections.Generic.IReadOnlyList<(string Title, int Id)>? features = null;
@@ -2426,7 +2438,7 @@ namespace NXProject.Views
                 sprints: sprints, currentIteration: effIter,
                 enableBlocked: id > 0 && !isFeat, currentBlocked: curBlocked,
                 enableUnplanned: kind == "Task" && id > 0, currentUnplanned: curUnplanned, unplannedTag: UnplannedTag(),
-                states: storyStates, currentState: effStState,
+                states: itemStates, currentState: curState,
                 features: features, currentFeatureId: curFeatureId,
                 enableStartDate: enableStart, currentStartDate: curStart,
                 epicTitle: epicTitle, projectTitle: projTitle,
@@ -2486,17 +2498,17 @@ namespace NXProject.Views
                     var baseNp = HasTag(EffTags(id, curTags), UnplannedTag());
                     if (dlg.Unplanned == baseNp) _unplannedPending.Remove(id); else _unplannedPending[id] = dlg.Unplanned;
                 }
-                if (dlg.StateWasChanged && StoryById(id) is { } srow2)
+                if (dlg.StateWasChanged && taskCard != null)
                 {
-                    var baseState = _storyStateApplied.TryGetValue(id, out var bs) ? bs : srow2.State;
-                    var chosen = dlg.SelectedState ?? string.Empty;
-                    if (SameState(chosen, baseState)) _storyStatePending.Remove(id);
-                    else _storyStatePending[id] = chosen;
+                    // A MESMA regra do arrasto (datas, % e HH Realizado), para o card cair na coluna
+                    // nova como se tivesse sido solto nela. Vem depois do HH e antes das datas: o que
+                    // a pessoa digitou nesta tela prevalece sobre o sugerido.
+                    await ApplyTaskStateAsync(id, dlg.SelectedState ?? string.Empty, taskCard, detalhes);
                 }
-                else if (dlg.StateWasChanged && (kind == "Feature" || kind == "Epic"))
+                else if (dlg.StateWasChanged)
                 {
-                    // Feature/EPIC: entra na mesma fila (SetWorkItemStateAsync e generico por id).
-                    var baseState = _storyStateApplied.TryGetValue(id, out var bs2) ? bs2 : LevelStateOf(id, kind);
+                    // Story, Feature e EPIC: mesma fila (a gravacao do estado e generica por id).
+                    var baseState = _storyStateApplied.TryGetValue(id, out var bs) ? bs : serverState;
                     var chosen = dlg.SelectedState ?? string.Empty;
                     if (SameState(chosen, baseState)) _storyStatePending.Remove(id);
                     else _storyStatePending[id] = chosen;
@@ -2583,7 +2595,11 @@ namespace NXProject.Views
                 ? AppStrings.Get("Sprint_UpdateTfsN", n.ToString())
                 : AppStrings.Get("Sprint_UpdateTfs");
             // Gravando, a fila esvazia aos poucos: o BackLogs espera o fim e relê do servidor.
-            if (!_savingPending) _backlogsWin?.PendingMovesChanged();
+            if (!_savingPending)
+            {
+                _backlogsWin?.PendingMovesChanged();
+                _backlogsWin?.PendingStatesChanged();
+            }
             _backlogsWin?.PendingCountChanged();
         }
 
@@ -2652,7 +2668,7 @@ namespace NXProject.Views
         private async Task SavePendingAsync(bool closing = false)
         {
             if (_savingPending) return;
-            var tinhaMoves = BacklogMoves().Count > 0;
+            var mudaLista = BacklogMoves().Count + _pending.Count + _storyStatePending.Count > 0;
             _savingPending = true;
             try
             {
@@ -2665,9 +2681,9 @@ namespace NXProject.Views
             }
             finally { _savingPending = false; }
 
-            // BackLogs fechado: a lista guardada ainda tem o pai antigo, e mostrá-la ao reabrir
-            // pareceria que o move não foi gravado.
-            if (tinhaMoves && _backlogsWin == null && _backlogsViews.TryGetValue(_backend, out var guardada))
+            // BackLogs fechado: a lista guardada ainda tem o pai e o estado antigos, e mostrá-la
+            // ao reabrir pareceria que a mudança não foi gravada.
+            if (mudaLista && _backlogsWin == null && _backlogsViews.TryGetValue(_backend, out var guardada))
                 guardada.Forget();
             if (_backlogsWin == null || (closing && PendingCount() == 0)) return;
             // O que foi gravado (pai, título, estado, HH) aparece na lista: relê do servidor, em
@@ -6922,7 +6938,7 @@ namespace NXProject.Views
             // a frente; o vínculo que sobra (fechar junto) é feito à mão.
             var w = new BacklogsWindow(Fonte(), _options, _localProject, _openRootId, _scheduleIds, _openInSchedule,
                 SelectFromBacklogAsync, StateBrush, destino, EditFromBacklogAsync, view,
-                BacklogMoves, MoveFromBacklog, UndoMoveFromBacklog, PendingCount, SaveFromBacklogAsync)
+                BacklogMoves, MoveFromBacklog, UndoMoveFromBacklog, PendingCount, SaveFromBacklogAsync, PendingStateOf)
             { WindowStartupLocation = WindowStartupLocation.Manual };
             var area = new Rect(Left, Top, ActualWidth, ActualHeight);
             if (WindowState == WindowState.Maximized) area = SystemParameters.WorkArea;
@@ -7009,7 +7025,11 @@ namespace NXProject.Views
         /// brigaria com as pendências do board pelo mesmo item.
         /// </summary>
         private Task EditFromBacklogAsync(TfsImportService.BacklogItem item, string kind)
-            => EditDescriptionAsync(item.Id, item.Title ?? "", item.AssignedTo ?? "", kind, item.Iteration ?? "");
+            => EditDescriptionAsync(item.Id, item.Title ?? "", item.AssignedTo ?? "", kind, item.Iteration ?? "", item.State ?? "");
+
+        /// <summary>Estado na fila para a linha do BackLogs (por id do board); null = nada pendente.</summary>
+        private string? PendingStateOf(int id)
+            => _pending.TryGetValue(id, out var t) ? t : _storyStatePending.TryGetValue(id, out var s) ? s : null;
 
         /// <summary>
         /// Trocas de pai na fila (item → novo pai), de Task, Story e Feature juntas. Alvo negativo
@@ -8787,10 +8807,42 @@ namespace NXProject.Views
         private async Task ApplyCardDropAsync(int id, string newState,
             TfsImportService.SprintTaskCard dragged)
         {
+            await ApplyTaskStateAsync(id, newState, dragged);
+            UpdatePendingButton();
+            Render();
+        }
+
+        /// <summary>O card da Task, mesmo escondido pelos filtros; null = fora das sprints carregadas.</summary>
+        private TfsImportService.SprintTaskCard? CardOf(int id)
+            => _cardById.TryGetValue(id, out var c) ? c
+                : _board?.Stories.SelectMany(s => s.Tasks).FirstOrDefault(t => t.Id == id);
+
+        /// <summary>
+        /// Card para a Task editada pelo BackLogs que não está no board. O percentual dela não foi
+        /// lido: onde o campo é usado vai como desconhecido (NaN), para voltar a New zerar o
+        /// andamento; onde não é, fica nulo e nada é gravado num campo que pode não existir.
+        /// </summary>
+        private TfsImportService.SprintTaskCard CardOffBoard(int id, string title, string owner,
+            string listState, NxItemDetails det)
+            => new(id, title, string.IsNullOrWhiteSpace(det.State) ? listState : det.State, owner, "",
+                null, "", null, 0, double.NaN)
+            {
+                EstimateHours = det.EstimateHours, CompletedHours = det.CompletedHours, FinishDate = det.FinishDate,
+                PercentComplete = _board?.Stories.Any(s => s.Tasks.Any(t => t.PercentComplete != null)) == true
+                    ? double.NaN : null
+            };
+
+        /// <summary>
+        /// Muda o estado da Task na fila, com tudo o que acompanha a mudança. É o caminho único do
+        /// arrasto e da tela de edição: se divergissem, encerrar por um lado gravaria datas e HH
+        /// diferentes do outro. Não redesenha: quem chama faz isso no fim.
+        /// </summary>
+        private async Task ApplyTaskStateAsync(int id, string newState,
+            TfsImportService.SprintTaskCard dragged, NxItemDetails? detalhes = null)
+        {
             // Datas e horas vêm da FONTE do destino, lidas uma vez: perguntar sempre ao DevOps
             // trazia, num board do GitProject ou Local, os valores de um work item alheio com o
             // mesmo número — e eles eram gravados depois.
-            NxItemDetails? detalhes = null;
             async Task<NxItemDetails> Detalhes() => detalhes ??= await Fonte().LoadItemDetailsAsync(id, "Task");
             try
             {
@@ -8877,7 +8929,8 @@ namespace NXProject.Views
                 if (id > 0 && IsClosedState(newState) && !_donePending.ContainsKey(id))
                 {
                     var det = await Detalhes();
-                    var (est, comp) = (det.EstimateHours, det.CompletedHours);
+                    var est = _estPending.TryGetValue(id, out var estNaFila) ? estNaFila : det.EstimateHours;
+                    var comp = det.CompletedHours;
                     if (!(comp > 0))
                     {
                         double? def = est is > 0 ? est
@@ -8892,8 +8945,6 @@ namespace NXProject.Views
                 // e o que faltou (data/HH sugeridos) a pessoa preenche no card.
                 StatusText.Text = ex.Message;
             }
-            UpdatePendingButton();
-            Render();
         }
 
         // Reordena o rank (StackRank) do card arrastado apenas entre os da MESMA prioridade na coluna.
