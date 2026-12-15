@@ -30,3 +30,6 @@ config_nxproject.json
 **/config_nxproject.json
 *.local.json
 publish/
+
+# Skills de uso local: ficam no disco, fora do repositorio (publico).
+/skill/
