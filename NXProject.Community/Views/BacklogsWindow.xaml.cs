@@ -28,7 +28,8 @@ namespace NXProject.Views
     /// achado pelo lugar onde mora. É uma tela SEPARADA de propósito — o Backlog antigo da tela
     /// principal e as telas do cronograma seguem como estão; o que puder ser comum se decide depois.
     ///
-    /// Não grava nada: editar e mover entram na fila do TaskBoard, que grava pelo "Atualizar".
+    /// Não grava nada por conta própria: editar e mover entram na fila do TaskBoard, e o "Salvar"
+    /// daqui aciona a gravação DELE (a fila é uma só).
     /// A leitura vem da fachada (<see cref="INxBoardSource.BuildBacklogAsync"/>) e a
     /// regra da árvore de <see cref="NxBacklogTree"/>; esta classe só desenha.
     /// </summary>
@@ -48,6 +49,9 @@ namespace NXProject.Views
         private readonly Func<IReadOnlyDictionary<int, int>>? _pendingMoves;
         private readonly Func<IReadOnlyList<NxBacklogMove>, bool>? _move;
         private readonly Func<IReadOnlyCollection<int>, bool>? _undoMove;
+        private readonly Func<int>? _pendingCount;
+        private readonly Func<Task<bool>>? _save;
+        private bool _saving;
 
         /// <summary>A lista como veio do destino; a árvore é ela mais os moves pendentes.</summary>
         private List<TfsImportService.BacklogItem> _items = new();
@@ -64,6 +68,13 @@ namespace NXProject.Views
         private readonly ObservableCollection<Row> _rows = new();
         private readonly DispatcherTimer _searchDelay;
         private bool _loading;
+        /// <summary>Pediram para reler do servidor durante uma leitura: ela já pode estar velha.</summary>
+        private bool _rereadPending;
+        /// <summary>A leitura em curso é só a conferência da lista guardada, que já está na tela.</summary>
+        private bool _checkingInBackground;
+        private bool _closed;
+        /// <summary>Aviso ao lado da contagem: conferindo com o servidor, ou lista desatualizada.</summary>
+        private string _loadNote = "";
         /// <summary>Memória do TaskBoard: o que estava aberto da última vez (vive enquanto ele vive).</summary>
         private readonly NxBacklogViewState _view;
         /// <summary>Primeira carga desta janela: é nela que a seleção guardada é devolvida.</summary>
@@ -77,7 +88,9 @@ namespace NXProject.Views
             NxBacklogViewState? viewState = null,
             Func<IReadOnlyDictionary<int, int>>? pendingMoves = null,
             Func<IReadOnlyList<NxBacklogMove>, bool>? move = null,
-            Func<IReadOnlyCollection<int>, bool>? undoMove = null)
+            Func<IReadOnlyCollection<int>, bool>? undoMove = null,
+            Func<int>? pendingCount = null,
+            Func<Task<bool>>? save = null)
         {
             InitializeComponent();
             _source = source;
@@ -96,6 +109,10 @@ namespace NXProject.Views
             _pendingMoves = pendingMoves;
             _move = move;
             _undoMove = undoMove;
+            _pendingCount = pendingCount;
+            _save = save;
+            if (_save == null) SaveBtn.Visibility = Visibility.Collapsed;
+            PendingCountChanged();
             _view = viewState ?? new NxBacklogViewState();
             Title = AppStrings.Get("Backlogs_Title") + " — " + targetName;
             Rows.ItemsSource = _rows;
@@ -115,69 +132,192 @@ namespace NXProject.Views
             }
             Closing += (_, _) => _view.Capture(_roots, CurrentFilter(), (Rows.SelectedItem as Row)?.Node.Item.Id ?? 0);
 
-            Loaded += async (_, _) => await LoadAsync();
+            Closed += (_, _) => _closed = true;
+
+            Loaded += async (_, _) =>
+            {
+                // Aberta antes neste TaskBoard: mostra já a lista guardada e confere por trás.
+                if (_view.Items is { } guardados)
+                {
+                    var relogio = Stopwatch.StartNew();
+                    Show(guardados, _view.TypeColors);
+                    LogPerf("BackLogs.ListaGuardada", relogio, guardados.Count);
+                }
+                await LoadAsync();
+            };
         }
 
         // ── Carga ────────────────────────────────────────────────────────────
 
-        private async Task LoadAsync()
+        private async Task LoadAsync(bool reread = false)
         {
-            if (_loading) return;
+            if (_loading)
+            {
+                if (reread) { _rereadPending = true; _checkingInBackground = false; }
+                return;
+            }
             _loading = true;
+            var relogio = Stopwatch.StartNew();
+            TfsImportService.LoadTrace.Reset();
             RefreshBtn.IsEnabled = false;
-            StatusText.Text = AppStrings.Get("Backlogs_Loading");
+            ShowBusy();
+            var haLista = _items.Count > 0;
+            _checkingInBackground = haLista && !reread;
+            _loadNote = haLista ? AppStrings.Get("Backlogs_Updating") : "";
+            if (haLista) UpdateStatus();
+            else StatusText.Text = AppStrings.Get("Backlogs_Loading");
             try
             {
-                var roots = await NxBacklogScope.ResolveRootsAsync(_options, _source, _openProject, _openRootId);
-                // Projeto Local não tem raiz de servidor: o backlog é o próprio cronograma.
-                if (roots.Count == 0 && !_source.Capabilities.RequiresOpenSchedule)
+                List<TfsImportService.BacklogItem> items;
+                Dictionary<string, (string Color, string Icon)> cores;
+                do
                 {
-                    _items = new();
-                    _roots = new();
-                    _byId = new();
-                    _rows.Clear();
-                    StatusText.Text = "";
-                    MessageBox.Show(this, AppStrings.Get("Backlogs_NoRoot"), "NXProject",
-                        MessageBoxButton.OK, MessageBoxImage.Information);
-                    return;
-                }
+                    // GitProject guarda o projeto em memória: reler é buscar de novo.
+                    if (reread || _rereadPending) (_source as GitProjectBoardSource)?.Invalidate();
+                    _rereadPending = false;
 
-                // 🔄 com a lista já montada: guarda o que está aberto para reabrir igual depois.
-                if (_roots.Count > 0)
-                    _view.Capture(_roots, CurrentFilter(), (Rows.SelectedItem as Row)?.Node.Item.Id ?? 0);
+                    var roots = await NxBacklogScope.ResolveRootsAsync(_options, _source, _openProject, _openRootId);
+                    // Projeto Local não tem raiz de servidor: o backlog é o próprio cronograma.
+                    if (roots.Count == 0 && !_source.Capabilities.RequiresOpenSchedule)
+                    {
+                        _view.Forget();
+                        _loadNote = "";
+                        if (_closed) return;
+                        _items = new();
+                        _roots = new();
+                        _byId = new();
+                        _rows.Clear();
+                        StatusText.Text = "";
+                        MessageBox.Show(this, AppStrings.Get("Backlogs_NoRoot"), "NXProject",
+                            MessageBoxButton.OK, MessageBoxImage.Information);
+                        return;
+                    }
 
-                var colorsTask = _source.TypeColorsAsync();
-                var items = await _source.BuildBacklogAsync(roots);
-                try { _typeColors = await colorsTask; } catch { _typeColors = new(); }
+                    var colorsTask = _source.TypeColorsAsync();
+                    items = await _source.BuildBacklogAsync(roots);
+                    try { cores = await colorsTask; } catch { cores = _typeColors; }
+                } while (_rereadPending);
 
-                _items = items;
-                BuildTree();
-                var existentes = items.Select(i => i.BoardId).ToHashSet();
-                _marked.RemoveAll(id => !existentes.Contains(id));
-                // Abre recolhido: só os projetos. Com muito item, a lista aberta vira a mesma
-                // confusão do board que esta tela existe para evitar; a busca abre o caminho.
-                // Já aberta antes (com este TaskBoard): reabre o que estava aberto — o que foi
-                // excluído no servidor não é achado, e o pai dele volta recolhido.
-                if (_view.HasData) _view.Restore(_roots);
-                else NxBacklogTree.ExpandToLevel(_roots, 0);
-
-                FillPeople(items);
-                HideEmptyColumns(items);
-                ApplyFilter();
-                SelectRemembered();
-                WarmUpContextMenu();
+                _view.Keep(items, cores);
+                var servidor = $"servidor {relogio.ElapsedMilliseconds} ms: {TfsImportService.LoadTrace.Dump()}";
+                TfsImportService.LoadTrace.Reset();
+                _loadNote = "";
+                if (_closed) return;
+                // Nada mudou no servidor: não redesenha, para não mexer na tela de quem já usa.
+                var igual = haLista && items.SequenceEqual(_items)
+                    && cores.Count == _typeColors.Count && !cores.Except(_typeColors).Any();
+                var redesenha = !igual || !SameMoves();
+                if (redesenha) Show(items, cores);
+                else UpdateStatus();
+                LogPerf("BackLogs.Load", relogio, items.Count, (redesenha ? "redesenhou | " : "nada mudou | ") + servidor);
             }
             catch (Exception ex)
             {
-                StatusText.Text = "";
-                MessageBox.Show(this, AppStrings.Get("Backlogs_Error", ex.Message), "NXProject",
+                if (_closed) return;
+                // Com a lista na tela, a falha vira aviso: ela continua útil, mas pode estar velha.
+                _loadNote = _items.Count > 0 ? AppStrings.Get("Backlogs_Stale") : "";
+                if (_items.Count > 0) UpdateStatus(); else StatusText.Text = "";
+                if (_checkingInBackground) StatusText.ToolTip = ex.Message;
+                else MessageBox.Show(this, AppStrings.Get("Backlogs_Error", ex.Message), "NXProject",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             finally
             {
                 _loading = false;
+                _checkingInBackground = false;
                 RefreshBtn.IsEnabled = true;
+                ShowBusy();
             }
+        }
+
+        /// <summary>Barra de progresso: lendo ou gravando (as duas se sobrepõem no fim do Salvar).</summary>
+        private void ShowBusy()
+        {
+            var ocupado = _loading || _saving;
+            LoadBar.Visibility = ocupado ? Visibility.Visible : Visibility.Hidden;
+            LoadBar.IsIndeterminate = ocupado; // escondida, a animação ligada ainda gastaria CPU
+        }
+
+        /// <summary>A fila do TaskBoard mudou de tamanho: o botão mostra o total DELA, como lá.</summary>
+        public void PendingCountChanged()
+        {
+            var n = _pendingCount?.Invoke() ?? 0;
+            SaveBtn.IsEnabled = n > 0 && !_saving;
+            SaveBtn.Content = n > 0 ? AppStrings.Get("Sprint_UpdateTfsN", n.ToString()) : AppStrings.Get("Sprint_UpdateTfs");
+        }
+
+        private async void OnSaveClick(object sender, RoutedEventArgs e)
+        {
+            if (_save == null || _saving) return;
+            _saving = true;
+            PendingCountChanged();
+            ShowBusy();
+            try
+            {
+                var gravou = await _save();
+                if (_closed) return;
+                if (!gravou) BoardBusy();
+                // O resultado é mostrado pelo TaskBoard, que vem para a frente com ele.
+                else Activate();
+            }
+            catch (Exception ex)
+            {
+                if (!_closed) MessageBox.Show(this, ex.Message, "NXProject", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            finally
+            {
+                _saving = false;
+                PendingCountChanged();
+                ShowBusy();
+            }
+        }
+
+        /// <summary>
+        /// Tempo até a lista estar DESENHADA (Background roda depois do layout), no mesmo log do
+        /// TaskBoard. Só grava com NXPROJECT_LOADPERF=1.
+        /// </summary>
+        private void LogPerf(string etapa, Stopwatch relogio, int itens, string detalhe = "")
+            => Dispatcher.BeginInvoke(() => TfsSprintWindow.AppendLoadPerf(
+                $"{DateTime.Now:HH:mm:ss} {etapa}: {relogio.ElapsedMilliseconds} ms ({itens} itens) {detalhe}"),
+                DispatcherPriority.Background);
+
+        /// <summary>Põe a lista na tela, mantendo aberto, selecionado e rolado o que já estava.</summary>
+        private void Show(List<TfsImportService.BacklogItem> items, Dictionary<string, (string Color, string Icon)> cores)
+        {
+            var jaTinhaLista = _roots.Count > 0;
+            var scroll = jaTinhaLista ? FindScroll(Rows) : null;
+            var pos = scroll?.VerticalOffset ?? 0;
+            if (jaTinhaLista)
+                _view.Capture(_roots, CurrentFilter(), (Rows.SelectedItem as Row)?.Node.Item.Id ?? 0);
+
+            StatusText.ToolTip = null;
+            _typeColors = cores;
+            _items = items;
+            BuildTree();
+            var existentes = items.Select(i => i.BoardId).ToHashSet();
+            _marked.RemoveAll(id => !existentes.Contains(id));
+            // Abre recolhido: só os projetos. Com muito item, a lista aberta vira a mesma
+            // confusão do board que esta tela existe para evitar; a busca abre o caminho.
+            // Já aberta antes (com este TaskBoard): reabre o que estava aberto — o que foi
+            // excluído no servidor não é achado, e o pai dele volta recolhido.
+            if (_view.HasData) _view.Restore(_roots);
+            else NxBacklogTree.ExpandToLevel(_roots, 0);
+
+            FillPeople(items);
+            HideEmptyColumns(items);
+            ApplyFilter(jumpToFirst: !jaTinhaLista);
+            SelectRemembered();
+            if (scroll != null)
+                Dispatcher.BeginInvoke(() => scroll.ScrollToVerticalOffset(pos), DispatcherPriority.Loaded);
+            WarmUpContextMenu();
+        }
+
+        /// <summary>Os moves desenhados na árvore ainda são os da fila do TaskBoard.</summary>
+        private bool SameMoves()
+        {
+            var agora = _pendingMoves?.Invoke();
+            return agora == null || agora.Count == _moves.Count
+                && agora.All(kv => _moves.TryGetValue(kv.Key, out var v) && v == kv.Value);
         }
 
         /// <summary>Monta a árvore do servidor e põe por cima os moves que esperam o "Atualizar".</summary>
@@ -199,9 +339,9 @@ namespace NXProject.Views
         /// </summary>
         public void PendingMovesChanged()
         {
-            if (_loading || _items.Count == 0 || _pendingMoves == null) return;
-            var agora = _pendingMoves();
-            if (agora.Count == _moves.Count && agora.All(kv => _moves.TryGetValue(kv.Key, out var v) && v == kv.Value)) return;
+            // Relendo depois de gravar, a árvore na tela é a de antes: espera a nova. Na conferência
+            // de fundo, não — a pessoa já está usando a lista e o move dela tem de aparecer.
+            if ((_loading && !_checkingInBackground) || _items.Count == 0 || _pendingMoves == null || SameMoves()) return;
 
             var antes = _moves;
             var scroll = FindScroll(Rows);
@@ -232,12 +372,7 @@ namespace NXProject.Views
         }
 
         /// <summary>Relê do destino, descartando o que ele guarda em memória.</summary>
-        public async Task ReloadFromServerAsync()
-        {
-            // GitProject guarda o projeto em memória: reler é buscar de novo.
-            (_source as GitProjectBoardSource)?.Invalidate();
-            await LoadAsync();
-        }
+        public Task ReloadFromServerAsync() => LoadAsync(reread: true);
 
         private void FillPeople(List<TfsImportService.BacklogItem> items)
         {
@@ -316,6 +451,7 @@ namespace NXProject.Views
                 : _moves.Count > 0
                     ? _countText + " · " + AppStrings.Get("Backlogs_MovePendingCount", _moves.Count.ToString())
                     : _countText;
+            if (_loadNote.Length > 0) StatusText.Text += " · " + _loadNote;
         }
 
         /// <summary>Devolve a linha que estava selecionada (se o item ainda existe e está à vista).</summary>

@@ -109,6 +109,7 @@ internal static class Program
         ("BackLogs: mover - Task vai em Story, Story em Feature, Feature em EPIC; desfazer volta", BacklogsMoveRulesAndPendingTree),
         ("BackLogs: mover no Projeto Local troca o pai e acerta o nivel dos filhos", BacklogsMoveLocalFixesLevels),
         ("BackLogs: raiz inexistente no DevOps nao derruba os outros projetos", BacklogsMissingRootDoesNotFailAll),
+        ("BackLogs: le do DevOps so os campos da tela que existem na organizacao", BacklogsReadsOnlyExistingScreenFields),
         ("BackLogs: toda chave de texto usada existe em pt-BR e en-US", BacklogsStringsExistInBothLanguages),
         ("BackLogs: reabrir volta o que estava aberto; item excluido no servidor deixa o pai recolhido", BacklogsReopenRemembersExpansion),
         ("Descricao DevOps: conferencia ignora espacos/HTML e conta imagens (gravacao do board e do Postite)", DevOpsDescriptionSignalIgnoresMarkup),
@@ -795,6 +796,27 @@ internal static class Program
         Console.WriteLine($"Organizacao: {org} | Team Project: {cfg.TeamProject}");
         foreach (var p in cfg.PortfolioProjectConfigs ?? new())
             Console.WriteLine($"   portfolio: {p.ProjectName} [{p.BackendKind}]");
+
+        // "tempo": onde a abertura da tela gasta. A 1a volta e a fria (conexao e lista de campos).
+        if (string.Equals(raizExtra, "tempo", StringComparison.OrdinalIgnoreCase))
+        {
+            TfsImportService.LoadTrace.Enabled = true;
+            for (var volta = 1; volta <= 4; volta++)
+            {
+                TfsImportService.LoadTrace.Reset();
+                var f = new NXProject.Services.DevOpsBoardSource(cfg);
+                var total = System.Diagnostics.Stopwatch.StartNew();
+                var rs = await NXProject.Services.NxBacklogScope.ResolveRootsAsync(cfg, f, null, 0);
+                var msRaizes = total.ElapsedMilliseconds;
+                var lidos = await f.BuildBacklogAsync(rs);
+                total.Stop();
+                // Assinatura do conteudo: ao mexer na leitura, a lista tem de continuar identica.
+                var assinatura = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                    System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(lidos)))[..12];
+                Console.WriteLine($"volta {volta}: {total.ElapsedMilliseconds} ms, {lidos.Count} itens [{assinatura}] | achar raizes {msRaizes}ms | {TfsImportService.LoadTrace.Dump()}");
+            }
+            return 0;
+        }
 
         var fonte = new NXProject.Services.DevOpsBoardSource(cfg);
         var raizes = await NXProject.Services.NxBacklogScope.ResolveRootsAsync(cfg, fonte, null, 0);
@@ -2373,6 +2395,53 @@ internal static class Program
             return new System.Net.Http.HttpResponseMessage(status)
             { Content = new System.Net.Http.StringContent(body, System.Text.Encoding.UTF8, "application/json") };
         }
+    }
+
+    /// <summary>
+    /// Organizacao no processo Agile: sem BacklogPriority. Cita-lo no lote daria 400 e a tela nao
+    /// abriria; e pedir tudo ($expand) traz descricao e anexos, que foi o que a deixou lenta.
+    /// </summary>
+    private sealed class FakeBacklogFieldsHandler : System.Net.Http.HttpMessageHandler
+    {
+        public string LoteDosItens = "";
+        protected override async System.Threading.Tasks.Task<System.Net.Http.HttpResponseMessage> SendAsync(
+            System.Net.Http.HttpRequestMessage request, System.Threading.CancellationToken ct)
+        {
+            var url = request.RequestUri!.AbsoluteUri;
+            var body = "{\"value\":[],\"workItemRelations\":[]}";
+            if (url.Contains("/wit/fields", StringComparison.OrdinalIgnoreCase))
+                body = "{\"value\":[" + string.Join(",", new[] { "System.Title", "System.WorkItemType", "System.State",
+                        "System.AssignedTo", "System.IterationPath", "System.Tags", "System.Parent", "System.Description",
+                        "Microsoft.VSTS.Common.StackRank", "Custom.EPIC_TYPE" }
+                    .Select(r => "{\"name\":\"" + r.Split('.').Last() + "\",\"referenceName\":\"" + r + "\",\"type\":\"string\"}")) + "]}";
+            else if (url.Contains("workitemsbatch", StringComparison.OrdinalIgnoreCase))
+            {
+                var pedido = await request.Content!.ReadAsStringAsync(ct);
+                if (!pedido.Contains("\"System.Id\"")) LoteDosItens = pedido;
+                body = "{\"value\":[{\"id\":10,\"fields\":{\"System.WorkItemType\":\"Epic\",\"System.Title\":\"E1\",\"Custom.EPIC_TYPE\":\"DELIVERY\"}}]}";
+            }
+            return new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            { Content = new System.Net.Http.StringContent(body, System.Text.Encoding.UTF8, "application/json") };
+        }
+    }
+
+    private static void BacklogsReadsOnlyExistingScreenFields()
+    {
+        var opts = new NXProject.Services.TfsConnectionOptions
+        {
+            OrganizationUrl = "https://fake-devops.nxtest/org-" + Guid.NewGuid().ToString("N"),
+            TeamProject = "P", PersonalAccessToken = "pat-falso"
+        };
+        var fake = new FakeBacklogFieldsHandler();
+        using (TfsImportService.UseHttpForTests(fake))
+        {
+            var itens = TfsImportService.BuildBacklogAsync(opts, new[] { 10 }).GetAwaiter().GetResult();
+            AssertEqual("DELIVERY", itens.Single().EpicType, "EPIC_TYPE lido pelo campo da organizacao");
+        }
+        foreach (var c in new[] { "System.Parent", "Microsoft.VSTS.Common.StackRank", "Custom.EPIC_TYPE" })
+            if (!fake.LoteDosItens.Contains(c)) throw new Exception($"O lote deveria pedir {c}: {fake.LoteDosItens}");
+        foreach (var c in new[] { "expand", "System.Description", "BacklogPriority" })
+            if (fake.LoteDosItens.Contains(c)) throw new Exception($"O lote nao deveria citar {c}: {fake.LoteDosItens}");
     }
 
     private static void BacklogsMissingRootDoesNotFailAll()

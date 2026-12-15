@@ -59,7 +59,7 @@ namespace NXProject.Views
         private static readonly bool LoadPerfEnabled =
             Environment.GetEnvironmentVariable("NXPROJECT_LOADPERF") == "1";
 
-        private static void AppendLoadPerf(string line)
+        internal static void AppendLoadPerf(string line)
         {
             if (!LoadPerfEnabled) return;
             try
@@ -2584,6 +2584,7 @@ namespace NXProject.Views
                 : AppStrings.Get("Sprint_UpdateTfs");
             // Gravando, a fila esvazia aos poucos: o BackLogs espera o fim e relê do servidor.
             if (!_savingPending) _backlogsWin?.PendingMovesChanged();
+            _backlogsWin?.PendingCountChanged();
         }
 
         // Reverte as mudanças pendentes (estado + Doing) antes de gravar no TFS.
@@ -2664,11 +2665,22 @@ namespace NXProject.Views
             }
             finally { _savingPending = false; }
 
+            // BackLogs fechado: a lista guardada ainda tem o pai antigo, e mostrá-la ao reabrir
+            // pareceria que o move não foi gravado.
+            if (tinhaMoves && _backlogsWin == null && _backlogsViews.TryGetValue(_backend, out var guardada))
+                guardada.Forget();
             if (_backlogsWin == null || (closing && PendingCount() == 0)) return;
-            // O item movido agora mora em outro lugar no servidor: a lista relê de lá, em vez de
-            // supor que tudo entrou.
-            if (tinhaMoves) await _backlogsWin.ReloadFromServerAsync();
-            else _backlogsWin.PendingMovesChanged();
+            // O que foi gravado (pai, título, estado, HH) aparece na lista: relê do servidor, em
+            // vez de supor que tudo entrou.
+            await _backlogsWin.ReloadFromServerAsync();
+        }
+
+        /// <summary>"Salvar" do BackLogs: a fila inteira, pelo caminho único. Falso = board ocupado.</summary>
+        private async Task<bool> SaveFromBacklogAsync()
+        {
+            if (_savingPending || _loadingDepth > 0) return false;
+            await SavePendingAsync();
+            return true;
         }
 
         /// <summary>
@@ -6910,7 +6922,7 @@ namespace NXProject.Views
             // a frente; o vínculo que sobra (fechar junto) é feito à mão.
             var w = new BacklogsWindow(Fonte(), _options, _localProject, _openRootId, _scheduleIds, _openInSchedule,
                 SelectFromBacklogAsync, StateBrush, destino, EditFromBacklogAsync, view,
-                BacklogMoves, MoveFromBacklog, UndoMoveFromBacklog)
+                BacklogMoves, MoveFromBacklog, UndoMoveFromBacklog, PendingCount, SaveFromBacklogAsync)
             { WindowStartupLocation = WindowStartupLocation.Manual };
             var area = new Rect(Left, Top, ActualWidth, ActualHeight);
             if (WindowState == WindowState.Maximized) area = SystemParameters.WorkArea;

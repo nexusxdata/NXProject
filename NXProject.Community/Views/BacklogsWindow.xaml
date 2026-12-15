@@ -43,6 +43,9 @@
         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8" LastChildFill="False">
             <Button x:Name="RefreshBtn" DockPanel.Dock="Left" Padding="10,3" Margin="0,0,6,0"
                     Click="OnRefreshClick" Content="{DynamicResource Backlogs_Refresh}"/>
+            <Button x:Name="SaveBtn" DockPanel.Dock="Left" Padding="10,3" Margin="0,0,6,0" FontWeight="SemiBold"
+                    IsEnabled="False" Click="OnSaveClick" Content="{DynamicResource Sprint_UpdateTfs}"
+                    ToolTip="{DynamicResource Backlogs_SaveTip}" ToolTipService.ShowOnDisabled="True"/>
             <Button DockPanel.Dock="Left" Padding="7,3" Margin="0,0,2,0" Click="OnExpandAllClick"
                     Content="⊞" ToolTip="{DynamicResource Backlogs_ExpandAll}"/>
             <Button DockPanel.Dock="Left" Padding="7,3" Margin="0,0,12,0" Click="OnCollapseAllClick"
@@ -58,6 +61,10 @@
                       Content="{DynamicResource Backlogs_HideClosed}" ToolTip="{DynamicResource Backlogs_HideClosedTip}"/>
             <TextBlock x:Name="StatusText" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="#555"/>
         </DockPanel>
+
+        <!-- Hidden, e não Collapsed: aparecer e sumir não pode empurrar a lista. -->
+        <ProgressBar x:Name="LoadBar" DockPanel.Dock="Top" Height="4" Margin="0,0,0,4" BorderThickness="0"
+                     Visibility="Hidden"/>
 
         <Border BorderBrush="#D0D7E0" BorderThickness="1" CornerRadius="4">
             <ListView x:Name="Rows" BorderThickness="0" ItemContainerStyle="{StaticResource RowStyle}"

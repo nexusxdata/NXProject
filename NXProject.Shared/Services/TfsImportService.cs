@@ -618,6 +618,36 @@ namespace NXProject.Services
             return ids.Where(achados.Contains).ToList();
         }
 
+        /// <summary>
+        /// Campos que a tela BackLogs lê, só os que EXISTEM na organização: citar um inexistente
+        /// faz o DevOps recusar o lote inteiro. Nulo = não deu para saber; quem chama pede todos.
+        /// </summary>
+        private static string[]? BacklogFieldRefs(
+            string orgBase, TfsConnectionOptions options, string? effortRef, string? currentRef)
+        {
+            System.Collections.Generic.List<string> existentes;
+            lock (FieldTypeCache)
+            {
+                if (!FieldTypeCache.TryGetValue(orgBase, out var tipos)) return null;
+                existentes = tipos.Keys.ToList();
+            }
+            var doSistema = new[] { "System.Title", "System.WorkItemType", "System.State", "System.AssignedTo",
+                "System.IterationPath", "System.Tags", "System.Parent" };
+            // Servidor antigo sem System.Parent na lista: sem o pai não há árvore.
+            if (doSistema.Any(c => !existentes.Contains(c, StringComparer.OrdinalIgnoreCase))) return null;
+
+            var epicType = string.IsNullOrWhiteSpace(options.EpicTypeFieldName) ? "EPIC_TYPE" : options.EpicTypeFieldName.Trim();
+            var querer = new System.Collections.Generic.HashSet<string>(doSistema, StringComparer.OrdinalIgnoreCase)
+            {
+                "Microsoft.VSTS.Common.StackRank", "Microsoft.VSTS.Common.BacklogPriority",
+                "Microsoft.VSTS.Common.ActivatedDate",
+                "Microsoft.VSTS.Scheduling.OriginalEstimate", "Microsoft.VSTS.Scheduling.CompletedWork"
+            };
+            if (effortRef != null) querer.Add(effortRef);
+            if (currentRef != null) querer.Add(currentRef);
+            return existentes.Where(c => querer.Contains(c) || NomeDeCampoCasa(c, epicType)).ToArray();
+        }
+
         /// <summary>Monta o backlog escopado nas raízes informadas (os projetos do portfólio NX).
         /// Sem raízes válidas, devolve vazio — NÃO varre o projeto inteiro do TFS.</summary>
         public static async Task<System.Collections.Generic.List<BacklogItem>> BuildBacklogAsync(
@@ -629,24 +659,13 @@ namespace NXProject.Services
             var wiqlUrl = $"{ctx.OrgBase}/{proj}/_apis/wit/wiql?{QueryApiVersion}";
             var validRoots = (rootIds ?? Array.Empty<int>()).Where(r => r > 0).Distinct().ToList();
 
-            // 0) Só segue com as raízes que existem: perguntar a hierarquia de um id excluído ou
-            //    sem permissão (o cronograma aberto pode guardar um) derrubava a tela inteira.
-            if (validRoots.Count > 0)
-            {
-                var pedidas = validRoots;
-                validRoots = await ReadableIdsAsync(ctx, pedidas, ct);
-                if (validRoots.Count == 0)
-                    throw new InvalidOperationException(NxText.T(
-                        "nenhuma raiz foi encontrada no DevOps (excluída ou sem permissão): {0}",
-                        "no root was found in DevOps (deleted or no permission): {0}",
-                        string.Join(", ", pedidas.Select(r => "#" + r))));
-            }
+            // A lista de campos (~1s na primeira vez do processo) parte junto com o resto.
+            var fmapTask = LoadTrace.TimeAsync("campos", LoadFieldMapCachedAsync(ctx.OrgBase, ctx.Authorization, ct));
 
-            // 1) Conjunto de ids = subárvore (WorkItemLinks recursivo) de CADA raiz do portfólio NX.
-            var all = new System.Collections.Generic.HashSet<int>();
-            foreach (var root in validRoots)
+            // Subárvore (WorkItemLinks recursivo) de uma raiz do portfólio NX.
+            async Task<System.Collections.Generic.List<int>> FetchTreeIdsAsync(int root)
             {
-                all.Add(root);
+                var achados = new System.Collections.Generic.List<int> { root };
                 var query = "SELECT [System.Id] FROM WorkItemLinks WHERE ([Source].[System.Id] = "
                     + root + ") AND ([System.Links.LinkType] = 'System.LinkTypes.Hierarchy-Forward') MODE(Recursive)";
                 using var req = new HttpRequestMessage(HttpMethod.Post, wiqlUrl)
@@ -659,24 +678,50 @@ namespace NXProject.Services
                     foreach (var r in rels.EnumerateArray())
                     {
                         if (r.TryGetProperty("source", out var s) && s.ValueKind == JsonValueKind.Object
-                            && s.TryGetProperty("id", out var sid)) all.Add(sid.GetInt32());
+                            && s.TryGetProperty("id", out var sid)) achados.Add(sid.GetInt32());
                         if (r.TryGetProperty("target", out var t) && t.ValueKind == JsonValueKind.Object
-                            && t.TryGetProperty("id", out var tid)) all.Add(tid.GetInt32());
+                            && t.TryGetProperty("id", out var tid)) achados.Add(tid.GetInt32());
                     }
+                return achados;
             }
+
+            // 1) Ids de cada raiz, todas JUNTAS: em fila, 6 projetos custavam ~2,5s dos ~4s da tela.
+            var linksWatch = System.Diagnostics.Stopwatch.StartNew();
+            var arvores = validRoots.ToDictionary(r => r, FetchTreeIdsAsync);
+            // A consulta de uma raiz inexistente falha e ninguém a aguarda: marca a falha como vista.
+            foreach (var t in arvores.Values.Append<Task>(fmapTask))
+                _ = t.ContinueWith(x => _ = x.Exception, TaskContinuationOptions.OnlyOnFaulted);
+
+            //    Só entram as raízes que existem: perguntar a hierarquia de um id excluído ou sem
+            //    permissão (o cronograma aberto pode guardar um) derrubava a tela inteira.
+            if (validRoots.Count > 0)
+            {
+                var pedidas = validRoots;
+                validRoots = await LoadTrace.TimeAsync("raizes", ReadableIdsAsync(ctx, pedidas, ct));
+                if (validRoots.Count == 0)
+                    throw new InvalidOperationException(NxText.T(
+                        "nenhuma raiz foi encontrada no DevOps (excluída ou sem permissão): {0}",
+                        "no root was found in DevOps (deleted or no permission): {0}",
+                        string.Join(", ", pedidas.Select(r => "#" + r))));
+            }
+            var all = new System.Collections.Generic.HashSet<int>();
+            foreach (var root in validRoots) all.UnionWith(await arvores[root]);
+            LoadTrace.Mark("hierarquia(" + validRoots.Count + " raizes)", linksWatch.ElapsedMilliseconds);
             if (all.Count == 0)
                 return new System.Collections.Generic.List<BacklogItem>();
 
-            // 2) Campos ($expand=all) + o pai (System.Parent) de cada item.
+            // 2) Campos + o pai (System.Parent) de cada item.
             //    As horas da Story/Feature saem do CATÁLOGO (o "Esforço Estimado" é campo próprio
             //    da organização); na Task, o Original Estimate / Completed Work de fábrica, como
             //    no card do TaskBoard. Sem a lista de campos, cai no nativo e a tela abre igual.
             string? effortRef = null, currentRef = null;
+            string[]? campos = null;
             try
             {
-                var fmap = await LoadFieldMapCachedAsync(ctx.OrgBase, ctx.Authorization, ct);
+                var fmap = await fmapTask;
                 effortRef = ResolveField(fmap, options.EffortFieldName, HoursFieldNames);
                 currentRef = ResolveField(fmap, options.CurrentHoursFieldName, CurrentHoursFieldNames);
+                campos = BacklogFieldRefs(ctx.OrgBase, options, effortRef, currentRef);
             }
             catch { /* campos opcionais: sem eles a coluna de horas mostra o nativo */ }
 
@@ -692,7 +737,11 @@ namespace NXProject.Services
             {
                 // errorPolicy=omit: sem ele, UM id excluído ou sem permissão (a raiz de um
                 // cronograma antigo, por exemplo) faz o DevOps recusar o lote inteiro com 404.
-                var body = $"{{\"ids\":[{string.Join(",", chunk)}],\"$expand\":\"all\",\"errorPolicy\":\"omit\"}}";
+                // Só os campos da tela: com $expand=all vinham descrição, histórico e anexos
+                // (11 MB para ~1.500 itens) para jogar fora. Sem a lista de campos, pede tudo.
+                var body = campos != null
+                    ? JsonSerializer.Serialize(new { ids = chunk, fields = campos, errorPolicy = "omit" })
+                    : $"{{\"ids\":[{string.Join(",", chunk)}],\"$expand\":\"all\",\"errorPolicy\":\"omit\"}}";
                 var batchUrl = $"{ctx.OrgBase}/_apis/wit/workitemsbatch?{QueryApiVersion}";
                 using var req = new HttpRequestMessage(HttpMethod.Post, batchUrl)
                 {
@@ -704,7 +753,10 @@ namespace NXProject.Services
                 return await resp.Content.ReadAsStringAsync(ct);
             }
 
-            foreach (var payload in await Task.WhenAll(chunks.Select(FetchBatchAsync)))
+            var itensWatch = System.Diagnostics.Stopwatch.StartNew();
+            var respostas = await Task.WhenAll(chunks.Select(FetchBatchAsync));
+            LoadTrace.Mark($"itens({ids.Count} em {chunks.Count}, {respostas.Sum(r => (long)r.Length) / 1024} KB)", itensWatch.ElapsedMilliseconds);
+            foreach (var payload in respostas)
             {
                 using var doc = JsonDocument.Parse(payload);
                 if (!doc.RootElement.TryGetProperty("value", out var vals)) continue;

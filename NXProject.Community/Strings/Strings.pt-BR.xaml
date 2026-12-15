@@ -2224,12 +2224,14 @@ Os campos são criados no projeto, não nas issues, e podem ser removidos pela t
     <sys:String x:Key="Backlogs_ColActivated">Ativado em</sys:String>
     <sys:String x:Key="Backlogs_ColParent">Pai</sys:String>
     <sys:String x:Key="Backlogs_EpicGroup">Grupo de EPIC</sys:String>
+    <sys:String x:Key="Backlogs_Updating">conferindo com o servidor…</sys:String>
+    <sys:String x:Key="Backlogs_Stale">⚠ não foi possível atualizar: a lista pode estar desatualizada</sys:String>
     <sys:String x:Key="Backlogs_Loading">Carregando o backlog…</sys:String>
     <sys:String x:Key="Backlogs_Error">Falha ao montar o backlog: {0}</sys:String>
     <sys:String x:Key="Backlogs_NoRoot">Nenhum projeto deste destino foi encontrado: cadastre o projeto no Portfólio (com a raiz) ou abra o cronograma dele.</sys:String>
     <sys:String x:Key="Backlogs_Count">{0} itens · {1} visíveis</sys:String>
     <sys:String x:Key="Backlogs_CountFound">{0} itens · {1} encontrados</sys:String>
-    <sys:String x:Key="Backlogs_Edit">Editar (o mesmo editor do card; grava pelo Atualizar do TaskBoard)</sys:String>
+    <sys:String x:Key="Backlogs_Edit">Editar (o mesmo editor do card; grava pelo Salvar)</sys:String>
     <sys:String x:Key="Backlogs_OpenBrowser">Abrir no navegador</sys:String>
     <sys:String x:Key="Backlogs_MenuEdit">Editar</sys:String>
     <sys:String x:Key="Backlogs_MenuSelectOnBoard">Selecionar no TaskBoard</sys:String>
@@ -2248,7 +2250,8 @@ Os campos são criados no projeto, não nas issues, e podem ser removidos pela t
     <sys:String x:Key="Backlogs_MoveMarkedTag">✂ marcado</sys:String>
     <sys:String x:Key="Backlogs_MovedTag">➡ movido, falta gravar</sys:String>
     <sys:String x:Key="Backlogs_MoveMarkedCount">✂ {0} marcado(s) para mover — clique com o botão direito no destino</sys:String>
-    <sys:String x:Key="Backlogs_MovePendingCount">{0} movido(s): grave no Atualizar do TaskBoard</sys:String>
+    <sys:String x:Key="Backlogs_MovePendingCount">{0} movido(s): clique em Salvar para gravar</sys:String>
+    <sys:String x:Key="Backlogs_SaveTip">Grava tudo o que está pendente, aqui e no TaskBoard (a fila é a mesma do botão Salvar de lá).</sys:String>
     <sys:String x:Key="Backlogs_MoveBusy">O TaskBoard está carregando ou gravando. Espere terminar e tente de novo.</sys:String>
     <sys:String x:Key="Backlog_Title">Backlog (Azure DevOps)</sys:String>
     <sys:String x:Key="Backlog_Menu">Backlog (DevOps)…</sys:String>

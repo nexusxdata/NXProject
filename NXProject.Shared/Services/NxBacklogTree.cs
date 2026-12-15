@@ -42,6 +42,22 @@ namespace NXProject.Services
         public int SelectedId { get; set; }
         public bool HasData { get; private set; }
 
+        /// <summary>
+        /// A última lista lida, para reabrir na hora enquanto a tela confere com o servidor. Só em
+        /// memória: do disco, mostraria o backlog de ontem como se fosse o de agora.
+        /// </summary>
+        public List<TfsImportService.BacklogItem>? Items { get; private set; }
+        public Dictionary<string, (string Color, string Icon)> TypeColors { get; private set; } = new();
+
+        public void Keep(List<TfsImportService.BacklogItem> items, Dictionary<string, (string Color, string Icon)> typeColors)
+        {
+            Items = items;
+            TypeColors = typeColors;
+        }
+
+        /// <summary>Descarta a lista (não o que estava aberto): a próxima abertura lê do servidor.</summary>
+        public void Forget() => Items = null;
+
         public void Capture(IEnumerable<NxBacklogNode> roots, NxBacklogFilter filter, int selectedId)
         {
             ExpandedIds.Clear();
