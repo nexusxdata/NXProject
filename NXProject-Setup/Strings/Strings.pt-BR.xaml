@@ -148,6 +148,9 @@
     <sys:String x:Key="Setup_IncompleteInstall">Instalação incompleta: '{0}' não foi encontrado após o download.</sys:String>
     <sys:String x:Key="Setup_Done">Instalação concluída! Iniciando o NXProject...</sys:String>
     <sys:String x:Key="Setup_InstalledCantOpen">O NXProject foi instalado, mas não foi possível abri-lo automaticamente. Baixe o .NET em: {0}&#10;&#10;Depois, abra o NXProject.Community.exe em: {1}</sys:String>
+    <sys:String x:Key="Setup_ShortcutDesktop">Área de Trabalho</sys:String>
+    <sys:String x:Key="Setup_ShortcutStartMenu">menu Iniciar</sys:String>
+    <sys:String x:Key="Setup_ShortcutFail">⚠ Não foi possível criar o atalho em: {0}. Abra o NXProject por: {1}</sys:String>
     <sys:String x:Key="Setup_InstallFail">Falha na instalação: {0}</sys:String>
     <sys:String x:Key="Setup_Interrupted">Instalação interrompida.</sys:String>
 

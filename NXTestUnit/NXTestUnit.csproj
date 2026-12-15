@@ -36,6 +36,9 @@
     <Compile Include="..\NXProject.Community\Services\UpdateService.cs">
       <Link>Services\UpdateService.cs</Link>
     </Compile>
+    <Compile Include="..\external\NXPilot\NXPilot-Setup\DesktopShortcut.cs">
+      <Link>Services\DesktopShortcut.cs</Link>
+    </Compile>
     <Compile Include="..\NXProject.Community\Services\ExcelTaskPlanService.cs">
       <Link>Services\ExcelTaskPlanService.cs</Link>
     </Compile>

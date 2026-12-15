@@ -72,7 +72,7 @@ Today NXProject turns Azure DevOps data into a management view of planning and e
 
 ## Download
 
-**First time installing?** Download and run the Setup — it installs the .NET runtime, third-party libraries and a Desktop shortcut, then automatically fetches the latest NXProject version:
+**First time installing?** Download and run the Setup — it installs the .NET runtime, third-party libraries and Desktop and Start menu shortcuts, then automatically fetches the latest NXProject version:
 
 - [Download NXProject-Setup.zip](../../releases/download/nxsetup-latest/NXProject-Setup.zip)
 

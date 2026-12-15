@@ -169,6 +169,7 @@ internal static class Program
         ("Predecessor virtual: recalculo geral reposiciona tarefa com andamento", VirtualPredecessorRecalcMovesStartedSibling),
         ("Predecessor virtual: digitacao de HH usa anterior com predecessora explicita", DurationEditUsesPreviousSiblingEvenWhenPreviousHasExplicitPredecessor),
         ("Predecessora explicita: recalculo geral reposiciona tarefa com andamento", ExplicitPredecessorRecalcMovesStartedTask),
+        ("Setup: atalho e criado e recriado em pasta com acento", SetupShortcutInAccentedFolder),
         ("Setup update: sem baseline conhecida nao dispara reinstalacao", SetupUpdateNoBaselineDoesNotTrigger),
         ("Setup update: asset igual a baseline nao dispara reinstalacao", SetupUpdateSameTimestampDoesNotTrigger),
         ("Setup update: asset mais antigo que a baseline nao dispara reinstalacao", SetupUpdateOlderAssetDoesNotTrigger),
@@ -6883,6 +6884,23 @@ internal static class Program
 
             return null;
         };
+    }
+
+    /// <summary>No Windows em portugues com OneDrive a area de trabalho e "Área de Trabalho": o
+    /// atalho por script PowerShell falhava calado ali.</summary>
+    private static void SetupShortcutInAccentedFolder()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"nxshortcut_{Guid.NewGuid():N}");
+        var folder = Path.Combine(root, "Área de Trabalho");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            // Duas vezes: a atualizacao recria por cima do atalho existente.
+            for (var i = 0; i < 2; i++)
+                if (NXPilot.Setup.DesktopShortcut.Create(Environment.ProcessPath!, "NXProject", folder) is null)
+                    throw new InvalidOperationException($"Atalho nao foi criado em '{folder}' (tentativa {i + 1}).");
+        }
+        finally { Directory.Delete(root, recursive: true); }
     }
 
     private static void SetupUpdateNoBaselineDoesNotTrigger()

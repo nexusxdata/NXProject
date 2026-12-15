@@ -534,13 +534,16 @@ public partial class MainWindow : Window
             }
 
             WriteReadme(_installDir);
-            CreateDesktopShortcut(exePath);
+            var failedShortcuts = CreateShortcuts(exePath);
             InstallProgress.Value = 100;
 
             // NÃO abre o app nem fecha o Setup: o usuário ainda pode usar o Passo 3 (instalar IA).
             // Mostra o botão "Abrir NXProject" ao lado de Fechar (o app abre quando ele quiser).
             // O fim fica explícito no texto também (não só na barra): "✓ 100% · …".
             Step2StatusText.Text = "✓ 100% · " + App.Str("Setup_InstalledOpenWhenReady").TrimStart('✓', ' ');
+            // Não impede a instalação, mas precisa aparecer: sem atalho a pessoa não acha o app.
+            if (failedShortcuts.Count > 0)
+                Step2StatusText.Text += "\n" + App.Str("Setup_ShortcutFail", string.Join(", ", failedShortcuts), exePath);
             Step2Button.Content = App.Str("Setup_Step2ButtonUpdate");
             OpenAppButton.Visibility = Visibility.Visible;
         }
@@ -676,47 +679,26 @@ public partial class MainWindow : Window
         }
     }
 
-    private static void CreateDesktopShortcut(string exePath)
+    /// <summary>
+    /// Atalhos na Área de Trabalho e no menu Iniciar; devolve os locais que falharam. Os dois são
+    /// do USUÁRIO (Programs, não CommonPrograms): nenhum pede administrador. Usa a API do Windows,
+    /// não PowerShell: o script antigo falhava calado quando o caminho tinha acento
+    /// ("Área de Trabalho" no OneDrive) ou quando o antivírus bloqueava o PowerShell.
+    /// </summary>
+    private static List<string> CreateShortcuts(string exePath)
     {
-        try
+        var failed = new List<string>();
+        foreach (var (folder, nameKey) in new[]
+                 {
+                     (Environment.SpecialFolder.DesktopDirectory, "Setup_ShortcutDesktop"),
+                     (Environment.SpecialFolder.Programs, "Setup_ShortcutStartMenu")
+                 })
         {
-            var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-            var shortcutPath = Path.Combine(desktop, "NXProject.lnk");
-            var workingDir = Path.GetDirectoryName(exePath) ?? "";
-
-            // Na atualização o atalho pode já existir (apontando para o exe da versão anterior).
-            // Em vez de acumular/deixar um atalho velho, apaga o antigo e recria apontando para o
-            // exe atual — fica sempre um único atalho, com o alvo/ícone corretos.
-            try { if (File.Exists(shortcutPath)) File.Delete(shortcutPath); }
-            catch { /* atalho em uso/bloqueado: o Save abaixo ainda tenta sobrescrever */ }
-
-            var script = $$"""
-                $ws = New-Object -ComObject WScript.Shell
-                $sc = $ws.CreateShortcut('{{Escape(shortcutPath)}}')
-                $sc.TargetPath = '{{Escape(exePath)}}'
-                $sc.WorkingDirectory = '{{Escape(workingDir)}}'
-                $sc.IconLocation = '{{Escape(exePath)}},0'
-                $sc.Save()
-                """;
-
-            var psFile = Path.Combine(Path.GetTempPath(), $"nxshortcut_{Guid.NewGuid():N}.ps1");
-            File.WriteAllText(psFile, script);
-
-            using var proc = Process.Start(new ProcessStartInfo("powershell.exe",
-                $"-NoProfile -ExecutionPolicy Bypass -File \"{psFile}\"")
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true
-            });
-            proc?.WaitForExit(10_000);
-
-            if (File.Exists(psFile)) File.Delete(psFile);
+            // Pasta inexistente volta vazia; sem este teste o .lnk iria para a pasta corrente.
+            var path = Environment.GetFolderPath(folder);
+            if (path.Length == 0 || NXPilot.Setup.DesktopShortcut.Create(exePath, "NXProject", path) is null)
+                failed.Add(App.Str(nameKey));
         }
-        catch
-        {
-            // Atalho é conveniência, não impede a conclusão da instalação.
-        }
+        return failed;
     }
-
-    private static string Escape(string path) => path.Replace("'", "''");
 }

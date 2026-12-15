@@ -148,6 +148,9 @@
     <sys:String x:Key="Setup_IncompleteInstall">Incomplete installation: '{0}' was not found after the download.</sys:String>
     <sys:String x:Key="Setup_Done">Installation complete! Starting NXProject...</sys:String>
     <sys:String x:Key="Setup_InstalledCantOpen">NXProject was installed but could not be opened automatically. Download .NET at: {0}&#10;&#10;Then open NXProject.Community.exe at: {1}</sys:String>
+    <sys:String x:Key="Setup_ShortcutDesktop">Desktop</sys:String>
+    <sys:String x:Key="Setup_ShortcutStartMenu">Start menu</sys:String>
+    <sys:String x:Key="Setup_ShortcutFail">⚠ Could not create the shortcut in: {0}. Open NXProject from: {1}</sys:String>
     <sys:String x:Key="Setup_InstallFail">Installation failed: {0}</sys:String>
     <sys:String x:Key="Setup_Interrupted">Installation interrupted.</sys:String>
 

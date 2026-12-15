@@ -72,7 +72,7 @@ Hoje o NXProject transforma dados do Azure DevOps em uma visão gerencial de pla
 
 ## Download
 
-**Primeira instalação?** Baixe e rode o Setup — ele instala o runtime do .NET, as bibliotecas de terceiros e cria um atalho na Área de Trabalho, depois baixa automaticamente a versão mais recente do NXProject:
+**Primeira instalação?** Baixe e rode o Setup — ele instala o runtime do .NET, as bibliotecas de terceiros e cria atalhos na Área de Trabalho e no menu Iniciar, depois baixa automaticamente a versão mais recente do NXProject:
 
 - [Baixar NXProject-Setup.zip](../../releases/latest/download/NXProject-Setup.zip)
 
