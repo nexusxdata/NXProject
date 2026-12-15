@@ -105,6 +105,8 @@ internal static class Program
         ("BackLogs: arvore segue o pai do servidor (Project > Grupo de EPIC > EPIC > Feature > Story > Task)", BacklogsTreeFollowsServerParents),
         ("BackLogs: busca acha por titulo/ID e abre o caminho ate o item, sem abrir o resto", BacklogsSearchOpensPathToMatch),
         ("BackLogs: ocultar encerrados mantem o pai encerrado de item aberto", BacklogsHideClosedKeepsParentOfOpenItem),
+        ("BackLogs: Task ligada direto na Feature ou no EPIC aparece onde esta no servidor", BacklogsShowsTasksThatSkipLevels),
+        ("BackLogs: raiz inexistente no DevOps nao derruba os outros projetos", BacklogsMissingRootDoesNotFailAll),
         ("BackLogs: toda chave de texto usada existe em pt-BR e en-US", BacklogsStringsExistInBothLanguages),
         ("BackLogs: reabrir volta o que estava aberto; item excluido no servidor deixa o pai recolhido", BacklogsReopenRemembersExpansion),
         ("Descricao DevOps: conferencia ignora espacos/HTML e conta imagens (gravacao do board e do Postite)", DevOpsDescriptionSignalIgnoresMarkup),
@@ -772,6 +774,53 @@ internal static class Program
         return 0;
     }
 
+    /// <summary>
+    /// Raizes do BackLogs (DevOps) e o que o servidor responde para cada uma, sem cronograma
+    /// aberto. Separa "raiz cadastrada que nao existe mais" de "endereco ou projeto errado".
+    /// <paramref name="raizExtra"/> faz o papel da raiz do cronograma aberto.
+    /// </summary>
+    private static async System.Threading.Tasks.Task<int> ProbeBacklog(string raizExtra)
+    {
+        var cfg = NXProject.Services.TfsConnectionStore.Load("NXProject.Community");
+        if (string.IsNullOrWhiteSpace(cfg.OrganizationUrl) || string.IsNullOrWhiteSpace(cfg.PersonalAccessToken))
+        {
+            Console.WriteLine("[SKIP] Conexao do Azure DevOps nao configurada nesta maquina.");
+            return 0;
+        }
+
+        var org = cfg.OrganizationUrl.TrimEnd('/');
+        Console.WriteLine($"Organizacao: {org} | Team Project: {cfg.TeamProject}");
+        foreach (var p in cfg.PortfolioProjectConfigs ?? new())
+            Console.WriteLine($"   portfolio: {p.ProjectName} [{p.BackendKind}]");
+
+        var fonte = new NXProject.Services.DevOpsBoardSource(cfg);
+        var raizes = await NXProject.Services.NxBacklogScope.ResolveRootsAsync(cfg, fonte, null, 0);
+        if (int.TryParse(raizExtra, out var extra) && extra > 0 && !raizes.Contains(extra)) raizes.Insert(0, extra);
+        using var http = new System.Net.Http.HttpClient();
+        http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
+            "Basic", Convert.ToBase64String(System.Text.Encoding.ASCII.GetBytes(":" + cfg.PersonalAccessToken)));
+        foreach (var id in raizes)
+        {
+            using var r = await http.GetAsync($"{org}/_apis/wit/workitems/{id}?fields=System.Title,System.TeamProject&api-version=7.1");
+            var t = await r.Content.ReadAsStringAsync();
+            Console.WriteLine($"   raiz #{id}: HTTP {(int)r.StatusCode} {t[..Math.Min(260, t.Length)]}");
+            try { Console.WriteLine($"      backlog: {(await fonte.BuildBacklogAsync(new[] { id })).Count} item(ns)"); }
+            catch (Exception ex) { Console.WriteLine("      backlog: FALHOU - " + ex.Message); }
+        }
+        try
+        {
+            var itens = await fonte.BuildBacklogAsync(raizes);
+            Console.WriteLine($"Todas juntas: {itens.Count} item(ns)");
+            // Niveis como estao no servidor: mostra quem pula nivel (Task direto na Feature etc.).
+            var tipos = itens.GroupBy(i => i.Id).ToDictionary(g => g.Key, g => g.First().Type);
+            foreach (var g in itens.GroupBy(i => (i.ParentId is int pai && tipos.TryGetValue(pai, out var tp) ? tp : "(raiz)") + " > " + i.Type)
+                         .OrderByDescending(g => g.Count()))
+                Console.WriteLine($"   {g.Key}: {g.Count()}  ex.: #{g.First().Id}");
+        }
+        catch (Exception ex) { Console.WriteLine("Todas juntas: FALHOU - " + ex.Message); return 1; }
+        return 0;
+    }
+
     private static async System.Threading.Tasks.Task<int> ProbeBoard(string sprint, string filtro)
     {
         Console.WriteLine("NXTestUnit - sonda do TaskBoard (hierarquia resolvida por linha)");
@@ -1225,6 +1274,9 @@ internal static class Program
         // do jeito que a tela calcula — sem cronograma aberto, so com os ranks do servidor.
         if (string.Equals(category, "arvore", StringComparison.OrdinalIgnoreCase))
             return ProbeArvore(args.Length > 1 ? args[1] : "").GetAwaiter().GetResult();
+        // Sonda do BackLogs: as raizes que a tela pede e a resposta do servidor para CADA uma.
+        if (string.Equals(category, "backlog", StringComparison.OrdinalIgnoreCase))
+            return ProbeBacklog(args.Length > 1 ? args[1] : "").GetAwaiter().GetResult();
         if (string.Equals(category, "board", StringComparison.OrdinalIgnoreCase))
             return ProbeBoard(args.Length > 1 ? args[1] : "", args.Length > 2 ? args[2] : "").GetAwaiter().GetResult();
         // Sonda dos CAMPOS: pergunta a organizacao quais existem e mostra, por conceito, o que
@@ -2289,6 +2341,56 @@ internal static class Program
             throw new Exception("Sem resposta do processo, a Story nao pode ganhar estados fixos.");
     }
 
+    /// <summary>
+    /// Lote como o DevOps responde: sem errorPolicy=omit, um id inexistente da 404 no lote
+    /// inteiro; com ele, o item que falta volta como null. So o #10 existe.
+    /// </summary>
+    private sealed class FakeBacklogHandler : System.Net.Http.HttpMessageHandler
+    {
+        protected override async System.Threading.Tasks.Task<System.Net.Http.HttpResponseMessage> SendAsync(
+            System.Net.Http.HttpRequestMessage request, System.Threading.CancellationToken ct)
+        {
+            var status = System.Net.HttpStatusCode.OK;
+            var body = "{\"value\":[],\"workItemRelations\":[]}";
+            // Medido no DevOps real: a hierarquia de um id inexistente pode responder 500.
+            if (request.RequestUri!.AbsoluteUri.Contains("/wiql", StringComparison.OrdinalIgnoreCase)
+                && (await request.Content!.ReadAsStringAsync(ct)).Contains("= 99)"))
+                status = System.Net.HttpStatusCode.InternalServerError;
+            if (request.RequestUri!.AbsoluteUri.Contains("workitemsbatch", StringComparison.OrdinalIgnoreCase))
+            {
+                using var pedido = System.Text.Json.JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+                var ids = pedido.RootElement.GetProperty("ids").EnumerateArray().Select(x => x.GetInt32()).ToList();
+                var omite = pedido.RootElement.TryGetProperty("errorPolicy", out var ep) && ep.GetString() == "omit";
+                if (!omite && ids.Any(i => i != 10))
+                { status = System.Net.HttpStatusCode.NotFound; body = "{\"message\":\"TF401232\"}"; }
+                else
+                    body = "{\"value\":[" + string.Join(",", ids.Select(i => i != 10 ? "null"
+                        : "{\"id\":10,\"fields\":{\"System.WorkItemType\":\"Project\",\"System.Title\":\"P1\"}}")) + "]}";
+            }
+            return new System.Net.Http.HttpResponseMessage(status)
+            { Content = new System.Net.Http.StringContent(body, System.Text.Encoding.UTF8, "application/json") };
+        }
+    }
+
+    private static void BacklogsMissingRootDoesNotFailAll()
+    {
+        var opts = new NXProject.Services.TfsConnectionOptions
+        {
+            OrganizationUrl = "https://fake-devops.nxtest/org-" + Guid.NewGuid().ToString("N"),
+            TeamProject = "P", PersonalAccessToken = "pat-falso"
+        };
+        using (TfsImportService.UseHttpForTests(new FakeBacklogHandler()))
+        {
+            var itens = TfsImportService.BuildBacklogAsync(opts, new[] { 99, 10 }).GetAwaiter().GetResult();
+            if (itens.Count != 1 || itens[0].Id != 10)
+                throw new Exception("O projeto que existe deveria aparecer mesmo com outra raiz inexistente.");
+
+            try { TfsImportService.BuildBacklogAsync(opts, new[] { 99 }).GetAwaiter().GetResult(); }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("#99")) { return; }
+            throw new Exception("So raiz inexistente: o erro deveria dizer qual e (#99).");
+        }
+    }
+
     private static void GitProjectBoardStatesComeFromProject()
     {
         var o = new NXProject.Services.GitProjectOptions();
@@ -2691,6 +2793,24 @@ internal static class Program
         NxBacklogTree.ExpandToLevel(roots, 1);
         AssertEqual("1 2 8", string.Join(" ", NxBacklogTree.Flatten(roots).Select(r => r.Node.Item.Id)),
             "Abre como o DevOps: raiz e primeiro nivel.");
+    }
+
+    private static void BacklogsShowsTasksThatSkipLevels()
+    {
+        // Erro comum de cadastro: pular a Story. A tela mostra como esta, para dar de corrigir.
+        var roots = NxBacklogTree.Build(new List<TfsImportService.BacklogItem>
+        {
+            new(1, "Projeto", "Project", "Active", "", "", "", 0),
+            new(2, "EPIC", "Epic", "Active", "", "", "", 1),
+            new(3, "Task no EPIC", "Task", "Active", "", "", "", 2),
+            new(4, "Feature", "Feature", "Active", "", "", "", 2),
+            new(5, "Task na Feature", "Task", "Active", "", "", "", 3),
+        });
+        NxBacklogTree.ExpandToLevel(roots, int.MaxValue);
+        NxBacklogTree.Apply(roots, new NxBacklogFilter(HideClosed: true));
+        AssertEqual("1:0 2:1 3:2 4:2 5:3",
+            string.Join(" ", NxBacklogTree.Flatten(roots).Select(r => r.Node.Item.Id + ":" + r.Level)),
+            "Task sem Story fica logo abaixo do pai real, sem sumir.");
     }
 
     private static void BacklogsSearchOpensPathToMatch()

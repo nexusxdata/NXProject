@@ -585,6 +585,33 @@ namespace NXProject.Services
             TfsConnectionOptions options, int rootId, CancellationToken ct = default)
             => BuildBacklogAsync(options, new[] { rootId }, ct);
 
+        /// <summary>Dos ids pedidos, os que existem e o PAT pode ler, na mesma ordem.</summary>
+        private static async Task<System.Collections.Generic.List<int>> ReadableIdsAsync(
+            TfsAuthContext ctx, System.Collections.Generic.List<int> ids, CancellationToken ct)
+        {
+            var achados = new System.Collections.Generic.HashSet<int>();
+            for (int i = 0; i < ids.Count; i += 200)
+            {
+                var body = JsonSerializer.Serialize(new
+                {
+                    ids = ids.GetRange(i, Math.Min(200, ids.Count - i)),
+                    fields = new[] { "System.Id" },
+                    errorPolicy = "omit"
+                });
+                using var req = new HttpRequestMessage(HttpMethod.Post, $"{ctx.OrgBase}/_apis/wit/workitemsbatch?{QueryApiVersion}")
+                { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+                req.Headers.Authorization = ctx.Authorization;
+                using var resp = await Http.SendAsync(req, ct);
+                await TfsAttachmentService.EnsureSuccessAsync(resp, "ler o backlog no DevOps", ct);
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+                if (doc.RootElement.TryGetProperty("value", out var vals))
+                    foreach (var it in vals.EnumerateArray())
+                        if (it.ValueKind == JsonValueKind.Object && it.TryGetProperty("id", out var idp))
+                            achados.Add(idp.GetInt32());
+            }
+            return ids.Where(achados.Contains).ToList();
+        }
+
         /// <summary>Monta o backlog escopado nas raízes informadas (os projetos do portfólio NX).
         /// Sem raízes válidas, devolve vazio — NÃO varre o projeto inteiro do TFS.</summary>
         public static async Task<System.Collections.Generic.List<BacklogItem>> BuildBacklogAsync(
@@ -595,6 +622,19 @@ namespace NXProject.Services
             var proj = Uri.EscapeDataString(ctx.TeamProject);
             var wiqlUrl = $"{ctx.OrgBase}/{proj}/_apis/wit/wiql?{QueryApiVersion}";
             var validRoots = (rootIds ?? Array.Empty<int>()).Where(r => r > 0).Distinct().ToList();
+
+            // 0) Só segue com as raízes que existem: perguntar a hierarquia de um id excluído ou
+            //    sem permissão (o cronograma aberto pode guardar um) derrubava a tela inteira.
+            if (validRoots.Count > 0)
+            {
+                var pedidas = validRoots;
+                validRoots = await ReadableIdsAsync(ctx, pedidas, ct);
+                if (validRoots.Count == 0)
+                    throw new InvalidOperationException(NxText.T(
+                        "nenhuma raiz foi encontrada no DevOps (excluída ou sem permissão): {0}",
+                        "no root was found in DevOps (deleted or no permission): {0}",
+                        string.Join(", ", pedidas.Select(r => "#" + r))));
+            }
 
             // 1) Conjunto de ids = subárvore (WorkItemLinks recursivo) de CADA raiz do portfólio NX.
             var all = new System.Collections.Generic.HashSet<int>();
@@ -607,7 +647,7 @@ namespace NXProject.Services
                 { Content = new StringContent(JsonSerializer.Serialize(new { query }), Encoding.UTF8, "application/json") };
                 req.Headers.Authorization = ctx.Authorization;
                 using var resp = await Http.SendAsync(req, ct);
-                resp.EnsureSuccessStatusCode();
+                await TfsAttachmentService.EnsureSuccessAsync(resp, "ler o backlog no DevOps", ct);
                 using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
                 if (doc.RootElement.TryGetProperty("workItemRelations", out var rels) && rels.ValueKind == JsonValueKind.Array)
                     foreach (var r in rels.EnumerateArray())
@@ -644,7 +684,9 @@ namespace NXProject.Services
             // Lotes em paralelo: o tempo é de rede, não de CPU (mesma medição do TaskBoard).
             async Task<string> FetchBatchAsync(System.Collections.Generic.List<int> chunk)
             {
-                var body = $"{{\"ids\":[{string.Join(",", chunk)}],\"$expand\":\"all\"}}";
+                // errorPolicy=omit: sem ele, UM id excluído ou sem permissão (a raiz de um
+                // cronograma antigo, por exemplo) faz o DevOps recusar o lote inteiro com 404.
+                var body = $"{{\"ids\":[{string.Join(",", chunk)}],\"$expand\":\"all\",\"errorPolicy\":\"omit\"}}";
                 var batchUrl = $"{ctx.OrgBase}/_apis/wit/workitemsbatch?{QueryApiVersion}";
                 using var req = new HttpRequestMessage(HttpMethod.Post, batchUrl)
                 {
@@ -652,7 +694,7 @@ namespace NXProject.Services
                 };
                 req.Headers.Authorization = ctx.Authorization;
                 using var resp = await Http.SendAsync(req, ct);
-                resp.EnsureSuccessStatusCode();
+                await TfsAttachmentService.EnsureSuccessAsync(resp, "ler o backlog no DevOps", ct);
                 return await resp.Content.ReadAsStringAsync(ct);
             }
 
@@ -662,6 +704,7 @@ namespace NXProject.Services
                 if (!doc.RootElement.TryGetProperty("value", out var vals)) continue;
                 foreach (var it in vals.EnumerateArray())
                 {
+                    if (it.ValueKind != JsonValueKind.Object) continue; // item omitido vem como null
                     if (!it.TryGetProperty("id", out var idp) || !it.TryGetProperty("fields", out var f)) continue;
                     string S(string rn) => f.TryGetProperty(rn, out var v)
                         ? (v.ValueKind == JsonValueKind.String ? v.GetString() ?? ""

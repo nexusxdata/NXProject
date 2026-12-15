@@ -49,7 +49,10 @@ mesmo card vira duas notas e a lista gravada deixa de bater com a tela.
   `PostTasks.Changed` quando a nota é retirada por outro caminho.
 - 📌 da **barra** (antes do ⚙): ocultar/mostrar todos, desafixar todos, **Minimizar para a
   bandeja agora** e a opção permanente "NXProject na bandeja enquanto houver Postite". O mesmo
-  menu aparece no botão direito do ícone da bandeja.
+  menu aparece no botão direito do ícone da bandeja. Fica na barra por decisão do usuário (é
+  novidade); 🎨 Cores e "Só a última sprint de cada pessoa" foram para dentro do ⚙ (v1.2.0.40).
+- O 🎯 da nota (`FocusTaskAsync`) é o mesmo caminho do **Selecionar no TaskBoard** da tela
+  BackLogs — ver a skill `nxproject-backlogs`. Mudar um muda o outro.
 - **Estados (colunas) vêm do servidor, por destino e por tipo — nunca de lista fixa:**
   - DevOps: `workitemtypes/Task/states` para a Task e `workitemtypes/<tipo da Story>/states`
     para a Story, a cada carga, sem os da categoria Removed (`SprintBoard.States` /

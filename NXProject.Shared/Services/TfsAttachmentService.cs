@@ -475,7 +475,7 @@ namespace NXProject.Services
         }
 
         /// <summary>Falha com a mensagem do DevOps (o EnsureSuccessStatusCode so dizia "404").</summary>
-        private static async Task EnsureSuccessAsync(HttpResponseMessage response, string action, CancellationToken ct)
+        internal static async Task EnsureSuccessAsync(HttpResponseMessage response, string action, CancellationToken ct)
         {
             if (response.IsSuccessStatusCode) return;
             var body = await response.Content.ReadAsStringAsync(ct);
