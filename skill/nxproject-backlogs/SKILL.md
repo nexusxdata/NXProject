@@ -59,6 +59,14 @@ que pode virar comum entre elas se decide depois. As duas usam a mesma leitura d
   afrouxa filtros com confirmação, pisca o card). Story/Feature/EPIC não são card: usam a busca do
   board com `#id` no escopo do nível (Story = 2, níveis = 3); o "Restaurar filtros" desfaz. Fora das
   sprints carregadas, só avisa — não mexe em filtro.
+- **Mover entra na fila do TaskBoard**, nunca grava direto: Task em `_taskParentPending`, Story em
+  `_featurePending`, Feature em `_featureEpicPending` (juntas em `BacklogMoves()`). Task vai em
+  Story, Story em Feature, Feature em EPIC — `NxBacklogTree.CanMoveTo`, que usa `NxLevelMap`
+  (Grupo de EPIC só recebe EPIC). EPIC e Project não se movem. Não há trava por estado.
+- **Gravar tem um caminho só** (`SavePendingAsync`), para o botão Atualizar e para o "gravar" ao
+  fechar. O fechar já chamou o caminho do DevOps com o board em outro destino.
+- **Id do board ≠ id da lista no Projeto Local**: fila e marcação usam `BacklogItem.BoardId`.
+- Trocar o destino do TaskBoard fecha a lista: ids de um servidor não podem cair na fila do outro.
 - A busca do board aceita `#id` com menos de 3 caracteres (id é exato; no GitHub os números são
   curtos). O mínimo de 3 continua para texto.
 
@@ -72,6 +80,10 @@ que pode virar comum entre elas se decide depois. As duas usam a mesma leitura d
 - Botão direito na linha (sem precisar selecionar antes): ✎ Editar, 🎯 Selecionar no TaskBoard,
   ↗ navegador, 📅 cronograma — só o que vale para aquele item. Duplo clique: Task seleciona no
   board; nos demais abre/fecha.
+- **Marcar e mover** (botão direito): ✂ marca um ou vários (selo roxo); no destino, 📥 "Mover para
+  cá"; ↩ "Desfazer mover" no item movido ou no destino. O item já aparece no lugar novo, com selo
+  laranja, até o Atualizar do TaskBoard; depois de gravar, a lista relê do servidor. A árvore é
+  sempre a do servidor mais os moves pendentes (`NxBacklogTree.ApplyMoves`).
 - Ícones **desenhados em vetor** no formato do DevOps (coroa, troféu, livro, prancheta, inseto,
   gema), cor do tipo vinda do destino; sem ela, a cor de fábrica do DevOps. Cor do estado = a do 🎨
   do TaskBoard (`StateBrush` passado pelo board).
@@ -100,6 +112,8 @@ que pode virar comum entre elas se decide depois. As duas usam a mesma leitura d
 - `BackLogs: arvore segue o pai do servidor (Project > Grupo de EPIC > EPIC > Feature > Story > Task)`
 - `BackLogs: busca acha por titulo/ID e abre o caminho ate o item, sem abrir o resto`
 - `BackLogs: Task ligada direto na Feature ou no EPIC aparece onde esta no servidor`
+- `BackLogs: mover - Task vai em Story, Story em Feature, Feature em EPIC; desfazer volta`
+- `BackLogs: mover no Projeto Local troca o pai e acerta o nivel dos filhos`
 - `BackLogs: raiz inexistente no DevOps nao derruba os outros projetos`
 - `BackLogs: ocultar encerrados mantem o pai encerrado de item aberto`
 - `BackLogs: reabrir volta o que estava aberto; item excluido no servidor deixa o pai recolhido`

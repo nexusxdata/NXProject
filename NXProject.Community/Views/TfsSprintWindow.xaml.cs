@@ -319,6 +319,8 @@ namespace NXProject.Views
         private readonly Dictionary<int, string> _iterApplied = new();
         // Feature (pai) da Story alterada (pendente: novo FeatureId) e a já gravada.
         private readonly Dictionary<int, int> _featurePending = new();
+        /// <summary>Feature -> novo EPIC na fila do "Atualizar" (mover pela tela BackLogs).</summary>
+        private readonly Dictionary<int, int> _featureEpicPending = new();
         /// <summary>Task -> nova Story (System.Parent) na fila do "Atualizar TFS".</summary>
         private readonly Dictionary<int, int> _taskParentPending = new();
         private readonly Dictionary<int, int> _taskParentApplied = new();
@@ -1045,7 +1047,7 @@ namespace NXProject.Views
             // Gravar: a janela fica aberta durante a gravacao; so fecha se nao sobrou pendencia
             // (falha de permissao, etc. mantem o board aberto para o usuario ver o que faltou).
             e.Cancel = true;
-            await UpdateTfsAsync();
+            await SavePendingAsync(closing: true);
             if (PendingCount() == 0)
             {
                 _closingHandled = true;
@@ -1299,6 +1301,7 @@ namespace NXProject.Views
                 _blockPending.Clear(); _unplannedPending.Clear();
                 _tagsApplied.Clear();
                 _featurePending.Clear();
+                _featureEpicPending.Clear();
                 _featureApplied.Clear();
                 _taskParentPending.Clear();
                 _taskParentApplied.Clear();
@@ -1432,7 +1435,9 @@ namespace NXProject.Views
         private bool HasLiveParentMove(int taskId)
         {
             if (!_taskParentPending.TryGetValue(taskId, out var target)) return false;
-            if (target > 0) return true;
+            // Story fora das sprints carregadas (destino escolhido no BackLogs): nao ha onde
+            // desenhar, entao a Task fica na origem com o selo, em vez de sumir do board.
+            if (target > 0) return _storyById.ContainsKey(target);
             return _newCards.Any(n => n.TempId == target);
         }
 
@@ -2241,7 +2246,7 @@ namespace NXProject.Views
             // ✎ marca "●" quando há descrição OU responsável/HH/sprint pendente.
             var descDirty = _descPending.ContainsKey(id) || _ownerPending.ContainsKey(id)
                 || _titlePending.ContainsKey(id) || _estPending.ContainsKey(id) || _donePending.ContainsKey(id)
-                || _iterPending.ContainsKey(id) || _featurePending.ContainsKey(id) || _startPending.ContainsKey(id)
+                || _iterPending.ContainsKey(id) || _featurePending.ContainsKey(id) || _featureEpicPending.ContainsKey(id) || _startPending.ContainsKey(id)
                 || _finishPending.ContainsKey(id)
                 || _acPending.ContainsKey(id) || _tramitePending.ContainsKey(id);
             var desc = new Button { Content = descDirty ? "✎●" : "✎", FontSize = 11,
@@ -2557,7 +2562,7 @@ namespace NXProject.Views
         {
             var doingDiff = _doing.Except(_appliedDoing).Count() + _appliedDoing.Except(_doing).Count();
             doingDiff += _done.Except(_appliedDone).Count() + _appliedDone.Except(_done).Count();
-            return _pending.Count + doingDiff + _descPending.Count + _tramitePending.Count + _newCards.Count + _prioPending.Count + _storyRankPending.Count + _taskRankPending.Count + _storyStatePending.Count + _ownerPending.Count + _titlePending.Count + _estPending.Count + _donePending.Count + _deletePending.Count + _iterPending.Count + _blockPending.Count + _unplannedPending.Count + _featurePending.Count + _startPending.Count + _acPending.Count + _taskParentPending.Count + _finishPending.Count + _percPending.Count
+            return _pending.Count + doingDiff + _descPending.Count + _tramitePending.Count + _newCards.Count + _prioPending.Count + _storyRankPending.Count + _taskRankPending.Count + _storyStatePending.Count + _ownerPending.Count + _titlePending.Count + _estPending.Count + _donePending.Count + _deletePending.Count + _iterPending.Count + _blockPending.Count + _unplannedPending.Count + _featurePending.Count + _featureEpicPending.Count + _startPending.Count + _acPending.Count + _taskParentPending.Count + _finishPending.Count + _percPending.Count
                 + _attachRemovePending.Sum(kv => kv.Value.Count);
         }
 
@@ -2577,6 +2582,8 @@ namespace NXProject.Views
             UpdateTfsButton.Content = n > 0
                 ? AppStrings.Get("Sprint_UpdateTfsN", n.ToString())
                 : AppStrings.Get("Sprint_UpdateTfs");
+            // Gravando, a fila esvazia aos poucos: o BackLogs espera o fim e relê do servidor.
+            if (!_savingPending) _backlogsWin?.PendingMovesChanged();
         }
 
         // Reverte as mudanças pendentes (estado + Doing) antes de gravar no TFS.
@@ -2594,6 +2601,7 @@ namespace NXProject.Views
             _iterPending.Clear();
             _blockPending.Clear(); _unplannedPending.Clear();
             _featurePending.Clear();
+            _featureEpicPending.Clear();
             _taskParentPending.Clear();
             _moveTaskIds.Clear();
             _startPending.Clear();
@@ -2630,14 +2638,37 @@ namespace NXProject.Views
 
         // Grava no TFS os estados pendentes (arrastados). O DevOps aplica a permissão: 403 =
         // sem escrita (não é responsável, não está no grupo, ou o token não permite).
-        private async void OnUpdateTfsClick(object sender, RoutedEventArgs e)
+        private async void OnUpdateTfsClick(object sender, RoutedEventArgs e) => await SavePendingAsync();
+
+        /// <summary>Gravação em andamento: a fila está sendo consumida e ninguém mexe nela.</summary>
+        private bool _savingPending;
+
+        /// <summary>
+        /// Grava a fila no destino do board. É o caminho ÚNICO — botão Atualizar e "gravar" ao
+        /// fechar. O fechar chamava direto o do Azure DevOps, e com GitProject ou Projeto Local o
+        /// número da issue/atividade ia parar num work item alheio.
+        /// </summary>
+        private async Task SavePendingAsync(bool closing = false)
         {
-            // A fila de pendências é uma só; o que muda é para onde ela vai. Antes o GitProject
-            // caía no caminho do Azure DevOps e devolvia um erro que não dizia nada a quem estava
-            // olhando ("Could not find workitemdataset").
-            if (_backend == NxBackendKind.Local) { SaveLocalBoard(); return; }
-            if (_backend == NxBackendKind.GitProject) { await SaveGitBoardAsync(); return; }
-            await UpdateTfsAsync();
+            if (_savingPending) return;
+            var tinhaMoves = BacklogMoves().Count > 0;
+            _savingPending = true;
+            try
+            {
+                // A fila de pendências é uma só; o que muda é para onde ela vai. Antes o GitProject
+                // caía no caminho do Azure DevOps e devolvia um erro que não dizia nada a quem estava
+                // olhando ("Could not find workitemdataset").
+                if (_backend == NxBackendKind.Local) SaveLocalBoard();
+                else if (_backend == NxBackendKind.GitProject) await SaveGitBoardAsync();
+                else await UpdateTfsAsync();
+            }
+            finally { _savingPending = false; }
+
+            if (_backlogsWin == null || (closing && PendingCount() == 0)) return;
+            // O item movido agora mora em outro lugar no servidor: a lista relê de lá, em vez de
+            // supor que tudo entrou.
+            if (tinhaMoves) await _backlogsWin.ReloadFromServerAsync();
+            else _backlogsWin.PendingMovesChanged();
         }
 
         /// <summary>
@@ -2728,7 +2759,7 @@ namespace NXProject.Views
             //
             // Precisa reler quando a CARGA muda de verdade: card novo (nasce com id do servidor,
             // e só a releitura sabe onde ele entra na hierarquia) ou troca de pai.
-            var precisaReler = criados > 0 || _taskParentPending.Count > 0;
+            var precisaReler = criados > 0 || BacklogMoves().Count > 0;
 
             // ALGO FALHOU: a fila fica como está. Aceitar aqui faria a tela mostrar como gravado
             // um valor que o servidor recusou — foi o que aconteceu com o HH Realizado num board
@@ -2802,7 +2833,7 @@ namespace NXProject.Views
             _appliedDone.Clear(); foreach (var id in _done) _appliedDone.Add(id);
 
             _pending.Clear(); _storyStatePending.Clear(); _ownerPending.Clear(); _titlePending.Clear();
-            _iterPending.Clear(); _startPending.Clear(); _finishPending.Clear(); _featurePending.Clear();
+            _iterPending.Clear(); _startPending.Clear(); _finishPending.Clear(); _featurePending.Clear(); _featureEpicPending.Clear();
             _percPending.Clear(); _percAutoByClosed.Clear(); _percAutoByNew.Clear();
             _taskParentPending.Clear(); _prioPending.Clear(); _blockPending.Clear(); _unplannedPending.Clear();
             _estPending.Clear(); _donePending.Clear(); _descPending.Clear(); _acPending.Clear();
@@ -2943,7 +2974,7 @@ namespace NXProject.Views
             foreach (var kv in _acPending) pend.AcceptanceCriteria[kv.Key] = kv.Value;
             foreach (var kv in _prioPending) pend.Priorities[kv.Key] = kv.Value;
             foreach (var kv in _iterPending) pend.IterationPaths[kv.Key] = kv.Value;
-            foreach (var kv in _taskParentPending) if (kv.Value > 0) pend.NewParents[kv.Key] = kv.Value;
+            foreach (var kv in BacklogMoves()) pend.NewParents[kv.Key] = kv.Value;
             foreach (var id in _deletePending) pend.Deletes.Add(id);
             // Tags e ordem saem do estado EFETIVO do board, que já juntou BLOCK, Doing/Done e rank.
             foreach (var id in _blockPending.Keys.Concat(_unplannedPending.Keys)
@@ -3011,6 +3042,9 @@ namespace NXProject.Views
 
             _backend = novo;
             _caps = NxBackendCapabilities.For(novo);
+            // A lista aberta é do destino ANTERIOR: mover ou editar por ela poria ids de um
+            // servidor na fila do outro.
+            _backlogsWin?.Close();
             ApplyCapabilities();
 
             // Agora os recortes do destino que estou ENTRANDO. Releitura do arquivo para pegar o
@@ -3261,6 +3295,14 @@ namespace NXProject.Views
                 var (success, msg) = await TfsImportService.SetWorkItemParentAsync(_options, kv.Key, kv.Value);
                 if (success) { _featureApplied[kv.Key] = kv.Value; _featurePending.Remove(kv.Key); ok++; reload = true; }
                 else fails.Add($"#{kv.Key} (feature): {msg}");
+            }
+
+            // 3h2) EPIC (pai) da Feature: mover pela tela BackLogs.
+            foreach (var kv in _featureEpicPending.ToList())
+            {
+                var (success, msg) = await TfsImportService.SetWorkItemParentAsync(_options, kv.Key, kv.Value);
+                if (success) { _featureEpicPending.Remove(kv.Key); ok++; reload = true; }
+                else fails.Add($"#{kv.Key} (epic): {msg}");
             }
 
             // 3g) Bloqueio: tag + tramite + conferencia, tudo no BlockService (mesmo caminho da
@@ -5779,7 +5821,7 @@ namespace NXProject.Views
         }
 
         private int EffTaskParent(TfsImportService.SprintTaskCard t) =>
-            _taskParentPending.TryGetValue(t.Id, out var p) ? p
+            _taskParentPending.TryGetValue(t.Id, out var p) && (p < 0 || _storyById.ContainsKey(p)) ? p
             : _taskParentApplied.TryGetValue(t.Id, out var a) ? a : (t.ParentId ?? 0);
 
         /// <summary>
@@ -6867,7 +6909,8 @@ namespace NXProject.Views
             // no TaskBoard" trazia o board para trás da lista. Sem dono, quem é ativado vem para
             // a frente; o vínculo que sobra (fechar junto) é feito à mão.
             var w = new BacklogsWindow(Fonte(), _options, _localProject, _openRootId, _scheduleIds, _openInSchedule,
-                SelectFromBacklogAsync, StateBrush, destino, EditFromBacklogAsync, view)
+                SelectFromBacklogAsync, StateBrush, destino, EditFromBacklogAsync, view,
+                BacklogMoves, MoveFromBacklog, UndoMoveFromBacklog)
             { WindowStartupLocation = WindowStartupLocation.Manual };
             var area = new Rect(Left, Top, ActualWidth, ActualHeight);
             if (WindowState == WindowState.Maximized) area = SystemParameters.WorkArea;
@@ -6955,6 +6998,55 @@ namespace NXProject.Views
         /// </summary>
         private Task EditFromBacklogAsync(TfsImportService.BacklogItem item, string kind)
             => EditDescriptionAsync(item.Id, item.Title ?? "", item.AssignedTo ?? "", kind, item.Iteration ?? "");
+
+        /// <summary>
+        /// Trocas de pai na fila (item → novo pai), de Task, Story e Feature juntas. Alvo negativo
+        /// é card novo, que ainda não existe no servidor: fica de fora até ser criado.
+        /// </summary>
+        private Dictionary<int, int> BacklogMoves()
+            => _taskParentPending.Concat(_featurePending).Concat(_featureEpicPending)
+                .Where(kv => kv.Value > 0)
+                .GroupBy(kv => kv.Key).ToDictionary(g => g.Key, g => g.First().Value);
+
+        /// <summary>
+        /// "Mover para cá" do BackLogs: entra na MESMA fila do board e só vai ao servidor pelo
+        /// "Atualizar". False = board carregando ou gravando; mexer na fila agora se perderia.
+        /// </summary>
+        private bool MoveFromBacklog(IReadOnlyList<NxBacklogMove> moves)
+        {
+            if (_savingPending || _loadingDepth > 0) return false;
+            foreach (var m in moves)
+            {
+                var fila = m.Kind switch
+                {
+                    "Task" => _taskParentPending,
+                    "Story" => _featurePending,
+                    _ => _featureEpicPending
+                };
+                // Voltar para o pai gravado cancela a pendência em vez de gravar o mesmo valor.
+                if (m.NewParentId == m.BaseParentId) fila.Remove(m.Id);
+                else fila[m.Id] = m.NewParentId;
+                _moveTaskIds.Remove(m.Id);
+            }
+            UpdatePendingButton();
+            Render();
+            return true;
+        }
+
+        /// <summary>"Desfazer mover" do BackLogs: tira da fila; nada foi ao servidor ainda.</summary>
+        private bool UndoMoveFromBacklog(IReadOnlyCollection<int> ids)
+        {
+            if (_savingPending || _loadingDepth > 0) return false;
+            foreach (var id in ids)
+            {
+                _taskParentPending.Remove(id);
+                _featurePending.Remove(id);
+                _featureEpicPending.Remove(id);
+            }
+            UpdatePendingButton();
+            Render();
+            return true;
+        }
 
         private async Task SaveNewCardNowAsync(NewCard nc)
         {

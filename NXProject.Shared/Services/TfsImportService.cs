@@ -482,6 +482,12 @@ namespace NXProject.Services
             public string CompletedHours { get; init; } = "";
             /// <summary>EPIC_TYPE do EPIC (DELIVERY, BACKLOG, EPIC_GROUP); vazio nos demais.</summary>
             public string EpicType { get; init; } = "";
+            /// <summary>
+            /// Id com que o TaskBoard conhece e grava o item. É o próprio <see cref="Id"/>, menos no
+            /// Projeto Local: lá a lista mostra o id do servidor e o board grava pelo id interno.
+            /// </summary>
+            public int BoardId { get => _boardId != 0 ? _boardId : Id; init => _boardId = value; }
+            private readonly int _boardId;
         }
 
         /// <summary>Cor (hex "#RRGGBB") e ícone configurados no DevOps por tipo de work item —

@@ -61,6 +61,13 @@ namespace NXProject.Services
     }
 
     /// <summary>
+    /// Pedido de mover um item para outro pai. Vai para a fila do TaskBoard, que é quem grava.
+    /// <paramref name="BaseParentId"/> é o pai GRAVADO: voltar para ele cancela a pendência.
+    /// Ids do board (<see cref="TfsImportService.BacklogItem.BoardId"/>).
+    /// </summary>
+    public sealed record NxBacklogMove(int Id, string Kind, int BaseParentId, int NewParentId);
+
+    /// <summary>
     /// A árvore da tela BackLogs sem WPF: montar, filtrar e achatar nas linhas visíveis.
     ///
     /// Fica fora da tela porque a regra que importa ("achar um item sem perder onde ele mora")
@@ -144,6 +151,51 @@ namespace NXProject.Services
             if (TfsImportService.IsBoardFeatureType(type)) return "Feature";
             if (TfsImportService.IsBoardEpicType(type)) return "Epic";
             return null;
+        }
+
+        /// <summary>O item pode ser marcado para mover? Só Feature, Story e Task.</summary>
+        public static bool CanMove(TfsImportService.BacklogItem it)
+            => BoardKindOf(it.Type) is "Task" or "Story" or "Feature";
+
+        /// <summary>
+        /// Dá para mover <paramref name="node"/> para baixo de <paramref name="target"/>? Task vai
+        /// para Story, Story para Feature e Feature para EPIC, pela regra única da hierarquia
+        /// (<see cref="NxLevelMap"/>) — que já sabe que o Grupo de EPIC só recebe EPIC. O pai atual
+        /// não é destino. A Task responde aqui mesmo: o nível Task pode estar desligado no
+        /// cronograma e a Task continua existindo no servidor, sob a Story.
+        /// </summary>
+        public static bool CanMoveTo(NxBacklogNode node, NxBacklogNode target)
+        {
+            if (node == target || node.Parent == target || !CanMove(node.Item)) return false;
+            var kind = BoardKindOf(node.Item.Type)!;
+            var alvo = BoardKindOf(target.Item.Type);
+            if (kind == "Task") return alvo == "Story";
+            return alvo != null && NxLevelMap.Current.ParentChildOk(
+                Nome(target.Item.Type, alvo), Nome(node.Item.Type, kind), target.Item.EpicType, node.Item.EpicType);
+
+            static string Nome(string? tipo, string kindDoBoard)
+                => NxLevelMap.Current.LevelOf(tipo) != null ? tipo! : kindDoBoard;
+        }
+
+        /// <summary>
+        /// Mostra os moves pendentes: cada item sai do pai gravado e aparece no fim do destino, com
+        /// tudo o que tem abaixo. Destino fora da lista deixa o item onde está, para não sumir.
+        /// </summary>
+        public static void ApplyMoves(List<NxBacklogNode> roots, IReadOnlyDictionary<int, int> moves)
+        {
+            if (moves.Count == 0) return;
+            var porId = new Dictionary<int, NxBacklogNode>();
+            foreach (var n in All(roots).ToList()) porId.TryAdd(n.Item.BoardId, n);
+            foreach (var (id, destino) in moves)
+            {
+                if (!porId.TryGetValue(id, out var node) || !porId.TryGetValue(destino, out var alvo)) continue;
+                var ciclo = false;
+                for (var p = alvo; p != null; p = p.Parent) ciclo |= p == node;
+                if (ciclo || node.Parent == alvo) continue;
+                if (node.Parent != null) node.Parent.Children.Remove(node); else roots.Remove(node);
+                node.Parent = alvo;
+                alvo.Children.Add(node);
+            }
         }
 
         /// <summary>Busca: "#123" ou "123" acha pelo id; texto acha em título, tags e responsável.</summary>

@@ -28,7 +28,8 @@ namespace NXProject.Views
     /// achado pelo lugar onde mora. É uma tela SEPARADA de propósito — o Backlog antigo da tela
     /// principal e as telas do cronograma seguem como estão; o que puder ser comum se decide depois.
     ///
-    /// Só leitura. A leitura vem da fachada (<see cref="INxBoardSource.BuildBacklogAsync"/>) e a
+    /// Não grava nada: editar e mover entram na fila do TaskBoard, que grava pelo "Atualizar".
+    /// A leitura vem da fachada (<see cref="INxBoardSource.BuildBacklogAsync"/>) e a
     /// regra da árvore de <see cref="NxBacklogTree"/>; esta classe só desenha.
     /// </summary>
     public partial class BacklogsWindow : Window
@@ -43,6 +44,19 @@ namespace NXProject.Views
         private readonly Func<TfsImportService.BacklogItem, string, Task>? _showOnBoard;
         private readonly Func<string, Brush> _stateBrush;
         private readonly Func<TfsImportService.BacklogItem, string, Task>? _edit;
+
+        private readonly Func<IReadOnlyDictionary<int, int>>? _pendingMoves;
+        private readonly Func<IReadOnlyList<NxBacklogMove>, bool>? _move;
+        private readonly Func<IReadOnlyCollection<int>, bool>? _undoMove;
+
+        /// <summary>A lista como veio do destino; a árvore é ela mais os moves pendentes.</summary>
+        private List<TfsImportService.BacklogItem> _items = new();
+        /// <summary>Pai GRAVADO de cada item (ids do board), antes dos moves pendentes.</summary>
+        private Dictionary<int, int> _savedParents = new();
+        private Dictionary<int, int> _moves = new();
+        /// <summary>Itens marcados para mover (ids do board), na ordem em que foram marcados.</summary>
+        private readonly List<int> _marked = new();
+        private string _countText = "";
 
         private List<NxBacklogNode> _roots = new();
         private Dictionary<int, NxBacklogNode> _byId = new();
@@ -60,7 +74,10 @@ namespace NXProject.Views
             IReadOnlySet<int>? scheduleIds, Action<int>? openInSchedule,
             Func<TfsImportService.BacklogItem, string, Task>? showOnBoard, Func<string, Brush> stateBrush, string targetName,
             Func<TfsImportService.BacklogItem, string, Task>? edit = null,
-            NxBacklogViewState? viewState = null)
+            NxBacklogViewState? viewState = null,
+            Func<IReadOnlyDictionary<int, int>>? pendingMoves = null,
+            Func<IReadOnlyList<NxBacklogMove>, bool>? move = null,
+            Func<IReadOnlyCollection<int>, bool>? undoMove = null)
         {
             InitializeComponent();
             _source = source;
@@ -76,6 +93,9 @@ namespace NXProject.Views
             _showOnBoard = showOnBoard;
             _stateBrush = stateBrush;
             _edit = edit;
+            _pendingMoves = pendingMoves;
+            _move = move;
+            _undoMove = undoMove;
             _view = viewState ?? new NxBacklogViewState();
             Title = AppStrings.Get("Backlogs_Title") + " — " + targetName;
             Rows.ItemsSource = _rows;
@@ -112,6 +132,7 @@ namespace NXProject.Views
                 // Projeto Local não tem raiz de servidor: o backlog é o próprio cronograma.
                 if (roots.Count == 0 && !_source.Capabilities.RequiresOpenSchedule)
                 {
+                    _items = new();
                     _roots = new();
                     _byId = new();
                     _rows.Clear();
@@ -129,9 +150,10 @@ namespace NXProject.Views
                 var items = await _source.BuildBacklogAsync(roots);
                 try { _typeColors = await colorsTask; } catch { _typeColors = new(); }
 
-                _roots = NxBacklogTree.Build(items);
-                _byId = new Dictionary<int, NxBacklogNode>();
-                foreach (var n in NxBacklogTree.All(_roots)) _byId.TryAdd(n.Item.Id, n);
+                _items = items;
+                BuildTree();
+                var existentes = items.Select(i => i.BoardId).ToHashSet();
+                _marked.RemoveAll(id => !existentes.Contains(id));
                 // Abre recolhido: só os projetos. Com muito item, a lista aberta vira a mesma
                 // confusão do board que esta tela existe para evitar; a busca abre o caminho.
                 // Já aberta antes (com este TaskBoard): reabre o que estava aberto — o que foi
@@ -156,6 +178,65 @@ namespace NXProject.Views
                 _loading = false;
                 RefreshBtn.IsEnabled = true;
             }
+        }
+
+        /// <summary>Monta a árvore do servidor e põe por cima os moves que esperam o "Atualizar".</summary>
+        private void BuildTree()
+        {
+            _roots = NxBacklogTree.Build(_items);
+            _savedParents = new();
+            foreach (var n in NxBacklogTree.All(_roots))
+                _savedParents.TryAdd(n.Item.BoardId, n.Parent?.Item.BoardId ?? 0);
+            _moves = _pendingMoves?.Invoke().ToDictionary(kv => kv.Key, kv => kv.Value) ?? new();
+            NxBacklogTree.ApplyMoves(_roots, _moves);
+            _byId = new Dictionary<int, NxBacklogNode>();
+            foreach (var n in NxBacklogTree.All(_roots)) _byId.TryAdd(n.Item.Id, n);
+        }
+
+        /// <summary>
+        /// A fila do TaskBoard mudou (aqui, no card ou no Reverter): redesenha a árvore com os
+        /// moves atuais, sem ir ao servidor e sem tirar a pessoa do lugar onde ela está.
+        /// </summary>
+        public void PendingMovesChanged()
+        {
+            if (_loading || _items.Count == 0 || _pendingMoves == null) return;
+            var agora = _pendingMoves();
+            if (agora.Count == _moves.Count && agora.All(kv => _moves.TryGetValue(kv.Key, out var v) && v == kv.Value)) return;
+
+            var antes = _moves;
+            var scroll = FindScroll(Rows);
+            var pos = scroll?.VerticalOffset ?? 0;
+            var selecionado = (Rows.SelectedItem as Row)?.Node.Item.Id ?? 0;
+            _view.Capture(_roots, CurrentFilter(), selecionado);
+            BuildTree();
+            _view.Restore(_roots);
+            // Abre o destino: mover para um pai fechado pareceria que o item sumiu.
+            foreach (var n in NxBacklogTree.All(_roots))
+                if (n.Parent != null && _moves.TryGetValue(n.Item.BoardId, out var d)
+                    && (!antes.TryGetValue(n.Item.BoardId, out var a) || a != d)) n.Parent.Expanded = true;
+            ApplyFilter(jumpToFirst: false);
+            Rows.SelectedItem = _rows.FirstOrDefault(r => r.Node.Item.Id == selecionado);
+            Dispatcher.BeginInvoke(() => scroll?.ScrollToVerticalOffset(pos), DispatcherPriority.Loaded);
+        }
+
+        private static ScrollViewer? FindScroll(DependencyObject root)
+        {
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            {
+                var c = VisualTreeHelper.GetChild(root, i);
+                // O cabeçalho do GridView tem o ScrollViewer dele; o das linhas é o de fora.
+                if (c is ScrollViewer s) return s;
+                if (FindScroll(c) is { } achado) return achado;
+            }
+            return null;
+        }
+
+        /// <summary>Relê do destino, descartando o que ele guarda em memória.</summary>
+        public async Task ReloadFromServerAsync()
+        {
+            // GitProject guarda o projeto em memória: reler é buscar de novo.
+            (_source as GitProjectBoardSource)?.Invalidate();
+            await LoadAsync();
         }
 
         private void FillPeople(List<TfsImportService.BacklogItem> items)
@@ -206,7 +287,7 @@ namespace NXProject.Views
             HideClosedCheck.IsChecked == true,
             PersonCombo.SelectedIndex > 0 ? PersonCombo.SelectedItem as string ?? "" : "");
 
-        private void ApplyFilter()
+        private void ApplyFilter(bool jumpToFirst = true)
         {
             var filtro = CurrentFilter();
             NxBacklogTree.Apply(_roots, filtro);
@@ -214,16 +295,27 @@ namespace NXProject.Views
             var total = _byId.Count;
             var achados = string.IsNullOrWhiteSpace(filtro.Text) ? -1
                 : NxBacklogTree.All(_roots).Count(n => n.Match && n.Visible);
-            StatusText.Text = achados >= 0
+            _countText = achados >= 0
                 ? AppStrings.Get("Backlogs_CountFound", total.ToString(), achados.ToString())
                 : AppStrings.Get("Backlogs_Count", total.ToString(),
                     NxBacklogTree.All(_roots).Count(n => n.Visible).ToString());
+            UpdateStatus();
             // Achou: leva até o primeiro, que é o que a pessoa procurava.
-            if (achados > 0 && _rows.FirstOrDefault(r => r.Node.Match) is { } primeiro)
+            if (jumpToFirst && achados > 0 && _rows.FirstOrDefault(r => r.Node.Match) is { } primeiro)
             {
                 Rows.SelectedItem = primeiro;
                 Rows.ScrollIntoView(primeiro);
             }
+        }
+
+        /// <summary>Com algo marcado, a barra diz o próximo passo; com move na fila, que falta gravar.</summary>
+        private void UpdateStatus()
+        {
+            StatusText.Text = _marked.Count > 0
+                ? AppStrings.Get("Backlogs_MoveMarkedCount", _marked.Count.ToString())
+                : _moves.Count > 0
+                    ? _countText + " · " + AppStrings.Get("Backlogs_MovePendingCount", _moves.Count.ToString())
+                    : _countText;
         }
 
         /// <summary>Devolve a linha que estava selecionada (se o item ainda existe e está à vista).</summary>
@@ -274,7 +366,7 @@ namespace NXProject.Views
         {
             var it = node.Item;
             var pai = node.Parent?.Item ?? (it.ParentId is int pid && _byId.TryGetValue(pid, out var pn) ? pn.Item : null);
-            return new Row(node, level)
+            var row = new Row(node, level)
             {
                 Icon = TypeIcons.Geometry(it.Type, IconIdOf(it.Type)),
                 IconBrush = TypeBrush(it.Type),
@@ -292,7 +384,105 @@ namespace NXProject.Views
                 ScheduleVisibility = _openInSchedule != null && _scheduleIsThisBackend && _scheduleIds.Contains(it.Id)
                     ? Visibility.Visible : Visibility.Collapsed
             };
+            ShowMoveState(row);
+            return row;
         }
+
+        // ── Marcar e mover ───────────────────────────────────────────────────
+
+        private static readonly Brush MarkedBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x7A, 0x3D, 0xB8)));
+        private static readonly Brush MovedBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xC0, 0x6A, 0x00)));
+
+        /// <summary>Selo da linha, nas cores do TaskBoard: roxo = marcado, laranja = movido e não gravado.</summary>
+        private void ShowMoveState(Row row)
+        {
+            var id = row.Node.Item.BoardId;
+            if (_marked.Contains(id)) row.SetMove(AppStrings.Get("Backlogs_MoveMarkedTag") + "  ", MarkedBrush);
+            else if (_moves.ContainsKey(id)) row.SetMove(AppStrings.Get("Backlogs_MovedTag") + "  ", MovedBrush);
+            else row.SetMove("", Brushes.Transparent);
+        }
+
+        private void MarksChanged()
+        {
+            foreach (var r in _rows) ShowMoveState(r);
+            UpdateStatus();
+        }
+
+        /// <summary>Nome curto para o menu. "_" dobrado: sozinho, o WPF o toma por tecla de atalho.</summary>
+        private static string MenuName(TfsImportService.BacklogItem it)
+        {
+            var t = it.Title ?? "";
+            return ($"#{it.Id} " + (t.Length > 60 ? t[..60] + "…" : t)).Replace("_", "__");
+        }
+
+        /// <summary>
+        /// Marcar, mover para cá e desfazer. Marca-se aqui e escolhe-se o destino no menu DELE: o
+        /// destino costuma estar longe na lista, e arrastar não alcança.
+        /// </summary>
+        private void AddMoveItems(ContextMenu menu, Row row)
+        {
+            if (_move == null) return;
+            void Item(string text, Action run)
+            {
+                var mi = new MenuItem { Header = text };
+                mi.Click += (_, _) => run();
+                menu.Items.Add(mi);
+            }
+            var alvo = row.Node;
+            var id = alvo.Item.BoardId;
+
+            // O "mover para cá" vai no topo: é a ação do momento.
+            var marcados = NxBacklogTree.All(_roots).Where(n => _marked.Contains(n.Item.BoardId)).ToList();
+            var cabem = marcados.Where(n => NxBacklogTree.CanMoveTo(n, alvo)).ToList();
+            if (cabem.Count > 0)
+                Item("📥  " + (cabem.Count == 1
+                        ? AppStrings.Get("Backlogs_MoveHere", MenuName(cabem[0].Item))
+                        : AppStrings.Get("Backlogs_MoveHereMany", cabem.Count.ToString())),
+                    () => MoveTo(cabem, alvo));
+            else if (marcados.Count > 0 && !marcados.Contains(alvo))
+                menu.Items.Add(new MenuItem { Header = AppStrings.Get("Backlogs_MoveNotHere"), IsEnabled = false });
+
+            if (NxBacklogTree.CanMove(alvo.Item) && id > 0)
+            {
+                if (_marked.Contains(id))
+                    Item("✂  " + AppStrings.Get("Backlogs_MoveUnmark"), () => { _marked.Remove(id); MarksChanged(); });
+                else
+                    Item("✂  " + (_marked.Count == 0 ? AppStrings.Get("Backlogs_MoveMark")
+                            : AppStrings.Get("Backlogs_MoveMarkMore", _marked.Count.ToString())),
+                        () => { _marked.Add(id); MarksChanged(); });
+            }
+            if (_marked.Count > 0)
+                Item(AppStrings.Get("Backlogs_MoveCancelAll", _marked.Count.ToString()),
+                    () => { _marked.Clear(); MarksChanged(); });
+
+            // Desfazer: no próprio item movido ou no lugar para onde ele foi.
+            if (_moves.ContainsKey(id))
+                Item("↩  " + AppStrings.Get("Backlogs_MoveUndo"), () => UndoMove(new[] { id }));
+            var chegaram = alvo.Children.Select(c => c.Item.BoardId).Where(_moves.ContainsKey).ToList();
+            if (chegaram.Count > 0)
+                Item("↩  " + AppStrings.Get("Backlogs_MoveUndoHere", chegaram.Count.ToString()), () => UndoMove(chegaram));
+        }
+
+        private void MoveTo(List<NxBacklogNode> nodes, NxBacklogNode alvo)
+        {
+            var pedidos = nodes.Select(n => new NxBacklogMove(n.Item.BoardId, NxBacklogTree.BoardKindOf(n.Item.Type)!,
+                _savedParents.TryGetValue(n.Item.BoardId, out var p) ? p : 0, alvo.Item.BoardId)).ToList();
+            // Desmarca ANTES: o board avisa a mudança da fila na hora, e as linhas já nascem certas.
+            var marcadosAntes = _marked.ToList();
+            _marked.RemoveAll(id => pedidos.Any(p => p.Id == id));
+            if (_move!(pedidos)) { MarksChanged(); return; }
+            _marked.Clear();
+            _marked.AddRange(marcadosAntes);
+            BoardBusy();
+        }
+
+        private void UndoMove(IReadOnlyCollection<int> ids)
+        {
+            if (_undoMove != null && !_undoMove(ids)) BoardBusy();
+        }
+
+        private void BoardBusy() => MessageBox.Show(this, AppStrings.Get("Backlogs_MoveBusy"), "NXProject",
+            MessageBoxButton.OK, MessageBoxImage.Information);
 
         private string IconIdOf(string type)
             => _typeColors.TryGetValue(type ?? "", out var c) ? c.Icon ?? "" : "";
@@ -319,9 +509,7 @@ namespace NXProject.Views
 
         private async void OnRefreshClick(object sender, RoutedEventArgs e)
         {
-            // GitProject guarda o projeto em memória: atualizar é buscar de novo.
-            (_source as GitProjectBoardSource)?.Invalidate();
-            await LoadAsync();
+            await ReloadFromServerAsync();
         }
 
         private void OnSearchChanged(object sender, TextChangedEventArgs e)
@@ -388,6 +576,9 @@ namespace NXProject.Views
                 menu.Items.Add(mi);
                 return mi;
             }
+            AddMoveItems(menu, row);
+            if (menu.Items.Count > 0 && (row.EditVisibility == Visibility.Visible || row.BoardVisibility == Visibility.Visible))
+                menu.Items.Add(new Separator());
             if (row.EditVisibility == Visibility.Visible)
                 Item("✎  " + AppStrings.Get("Backlogs_MenuEdit"), () => EditAsync(row)).FontWeight = FontWeights.SemiBold;
             if (row.BoardVisibility == Visibility.Visible)
@@ -536,6 +727,17 @@ namespace NXProject.Views
             public Visibility BrowserVisibility { get; init; }
             public Visibility BoardVisibility { get; init; }
             public Visibility ScheduleVisibility { get; init; }
+
+            public string MoveNote { get; private set; } = "";
+            public Brush MoveBrush { get; private set; } = Brushes.Transparent;
+            public void SetMove(string note, Brush brush)
+            {
+                if (note == MoveNote) return;
+                MoveNote = note;
+                MoveBrush = brush;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(MoveNote)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(MoveBrush)));
+            }
 
             public event PropertyChangedEventHandler? PropertyChanged;
             public void Refresh()

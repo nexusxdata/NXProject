@@ -74,6 +74,9 @@
                                                 Visibility="{Binding ToggleVisibility}"/>
                                         <Path Data="{Binding Icon}" Fill="{Binding IconBrush}" Width="14" Height="14"
                                               Stretch="Uniform" VerticalAlignment="Center" Margin="2,0,6,0"/>
+                                        <!-- Antes do título: depois dele, um título longo empurraria o selo para fora. -->
+                                        <TextBlock Text="{Binding MoveNote}" Foreground="{Binding MoveBrush}"
+                                                   FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                         <TextBlock Text="{Binding Title}" VerticalAlignment="Center"
                                                    FontWeight="{Binding TitleWeight}" Background="{Binding MatchBrush}"
                                                    TextTrimming="CharacterEllipsis"/>

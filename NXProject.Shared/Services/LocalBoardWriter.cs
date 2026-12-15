@@ -43,7 +43,7 @@ namespace NXProject.Services
             public Dictionary<int, int> Priorities { get; } = new();
             public Dictionary<int, double> Ranks { get; } = new();
             public Dictionary<int, string> IterationPaths { get; } = new();
-            /// <summary>Task → nova Story pai (reparent dentro do cronograma).</summary>
+            /// <summary>Item → novo pai: Task → Story, Story → Feature, Feature → EPIC.</summary>
             public Dictionary<int, int> NewParents { get; } = new();
             public HashSet<int> Deletes { get; } = new();
         }
@@ -120,7 +120,7 @@ namespace NXProject.Services
                 applied++;
             }
 
-            // Mover de pai: a Task sai da Story atual e entra na nova, mantendo a ordem relativa.
+            // Mover de pai: o item sai do pai atual (ou da raiz) e entra no novo, com o que tem abaixo.
             foreach (var kv in pending.NewParents)
             {
                 var filho = Find(kv.Key);
@@ -128,8 +128,15 @@ namespace NXProject.Services
                 if (filho == null || novoPai == null)
                 { problems.Add($"#{kv.Key}: não deu para mover (atividade ou destino ausente)"); continue; }
                 var paiAtual = Flatten(project.Tasks).FirstOrDefault(p => p.Children.Any(c => c.Id == filho.Id));
-                paiAtual?.Children.Remove(filho);
+                if (paiAtual != null) paiAtual.Children.Remove(filho);
+                else project.Tasks.Remove(filho);
                 novoPai.Children.Add(filho);
+                filho.Parent = novoPai;
+                novoPai.IsSummary = true;
+                if (paiAtual is { Children.Count: 0 }) paiAtual.IsSummary = false;
+                // O arquivo guarda a hierarquia pelo NÍVEL: sem acertar, o item (e os filhos)
+                // reabriria pendurado em outro lugar.
+                AcertaNivel(filho, novoPai.Level + 1);
                 applied++;
             }
 
@@ -144,6 +151,12 @@ namespace NXProject.Services
             }
 
             return new Result(applied, problems);
+        }
+
+        private static void AcertaNivel(ProjectTask t, int nivel)
+        {
+            t.Level = nivel;
+            foreach (var c in t.Children) AcertaNivel(c, nivel + 1);
         }
 
         private static IEnumerable<ProjectTask> Flatten(IEnumerable<ProjectTask>? tasks)

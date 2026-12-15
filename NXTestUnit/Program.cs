@@ -106,6 +106,8 @@ internal static class Program
         ("BackLogs: busca acha por titulo/ID e abre o caminho ate o item, sem abrir o resto", BacklogsSearchOpensPathToMatch),
         ("BackLogs: ocultar encerrados mantem o pai encerrado de item aberto", BacklogsHideClosedKeepsParentOfOpenItem),
         ("BackLogs: Task ligada direto na Feature ou no EPIC aparece onde esta no servidor", BacklogsShowsTasksThatSkipLevels),
+        ("BackLogs: mover - Task vai em Story, Story em Feature, Feature em EPIC; desfazer volta", BacklogsMoveRulesAndPendingTree),
+        ("BackLogs: mover no Projeto Local troca o pai e acerta o nivel dos filhos", BacklogsMoveLocalFixesLevels),
         ("BackLogs: raiz inexistente no DevOps nao derruba os outros projetos", BacklogsMissingRootDoesNotFailAll),
         ("BackLogs: toda chave de texto usada existe em pt-BR e en-US", BacklogsStringsExistInBothLanguages),
         ("BackLogs: reabrir volta o que estava aberto; item excluido no servidor deixa o pai recolhido", BacklogsReopenRemembersExpansion),
@@ -2811,6 +2813,66 @@ internal static class Program
         AssertEqual("1:0 2:1 3:2 4:2 5:3",
             string.Join(" ", NxBacklogTree.Flatten(roots).Select(r => r.Node.Item.Id + ":" + r.Level)),
             "Task sem Story fica logo abaixo do pai real, sem sumir.");
+    }
+
+    private static void BacklogsMoveRulesAndPendingTree()
+    {
+        List<TfsImportService.BacklogItem> Lista() => new()
+        {
+            new(1, "Projeto", "Project", "Active", "", "", "", 0),
+            new(2, "Grupo", "Epic", "Active", "", "", "", 1) { EpicType = "EPIC_GROUP" },
+            new(3, "EPIC A", "Epic", "Active", "", "", "", 1),
+            new(4, "Feature A", "Feature", "Active", "", "", "", 2),
+            new(5, "Story A", "User Story", "Active", "", "", "", 3),
+            new(6, "Task A", "Task", "Active", "", "", "", 4),
+            new(7, "EPIC B", "Epic", "Active", "", "", "", 1),
+            new(8, "Feature B", "Feature", "Active", "", "", "", 2),
+            new(9, "Task solta", "Task", "Active", "", "", "", 3),
+        };
+        var roots = NxBacklogTree.Build(Lista());
+        var n = NxBacklogTree.All(roots).ToDictionary(x => x.Item.Id);
+        string Destinos(int id) => string.Join(" ", n.Values.Where(t => NxBacklogTree.CanMoveTo(n[id], t)).Select(t => t.Item.Id));
+        AssertEqual("", Destinos(6), "Task A ja esta na unica Story.");
+        AssertEqual("5", Destinos(9), "Task presa na Feature pode ir para a Story.");
+        AssertEqual("8", Destinos(5), "Story vai para outra Feature, e so.");
+        AssertEqual("7", Destinos(4), "Feature vai para outro EPIC; Grupo de EPIC e Project nao recebem.");
+        AssertTrue(!NxBacklogTree.CanMove(n[3].Item) && !NxBacklogTree.CanMove(n[1].Item), "EPIC e Project nao sao marcados.");
+
+        string Ordem(Dictionary<int, int> moves)
+        {
+            var r = NxBacklogTree.Build(Lista());
+            NxBacklogTree.ApplyMoves(r, moves);
+            NxBacklogTree.ExpandToLevel(r, int.MaxValue);
+            NxBacklogTree.Apply(r, new NxBacklogFilter());
+            return string.Join(" ", NxBacklogTree.Flatten(r).Select(x => x.Node.Item.Id + ":" + x.Level));
+        }
+        AssertEqual("1:0 2:1 3:1 7:1 8:2 9:3 4:2 5:3 6:4", Ordem(new() { [4] = 7 }), "A Feature leva Story e Task junto.");
+        AssertEqual("1:0 2:1 3:1 4:2 5:3 6:4 7:1 8:2 9:3", Ordem(new()), "Sem o move (desfeito), volta como no servidor.");
+        AssertEqual(Ordem(new()), Ordem(new() { [9] = 999 }), "Destino fora da lista: o item fica onde esta, nao some.");
+    }
+
+    private static void BacklogsMoveLocalFixesLevels()
+    {
+        static NXProject.Models.ProjectTask T(int id, int nivel, params NXProject.Models.ProjectTask[] filhos)
+        {
+            var t = new NXProject.Models.ProjectTask { Id = id, Name = "T" + id, Level = nivel, IsSummary = filhos.Length > 0 };
+            foreach (var f in filhos) { f.Parent = t; t.Children.Add(f); }
+            return t;
+        }
+        // Feature 2 (com a Story 3) esta solta na raiz e vai para o EPIC 5, que esta vazio.
+        var projeto = new NXProject.Models.Project();
+        projeto.Tasks.Add(T(2, 0, T(3, 1)));
+        projeto.Tasks.Add(T(1, 0, T(5, 1)));
+        var fila = new NXProject.Services.LocalBoardWriter.Pending();
+        fila.NewParents[2] = 5;
+        var r = NXProject.Services.LocalBoardWriter.Apply(projeto, fila);
+
+        AssertEqual(0.0, r.Problems.Count, "Sem problema ao mover.");
+        AssertEqual(1.0, projeto.Tasks.Count, "Saiu da raiz: o item nao pode ficar em dois lugares.");
+        var epic = projeto.Tasks[0].Children[0];
+        AssertTrue(epic.IsSummary && epic.Children[0].Id == 2 && epic.Children[0].Parent == epic, "Entrou no EPIC.");
+        AssertEqual(2.0, epic.Children[0].Level, "Nivel da Feature.");
+        AssertEqual(3.0, epic.Children[0].Children[0].Level, "Nivel da Story acompanha.");
     }
 
     private static void BacklogsSearchOpensPathToMatch()

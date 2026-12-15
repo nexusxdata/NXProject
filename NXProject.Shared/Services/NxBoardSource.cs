@@ -299,6 +299,7 @@ namespace NXProject.Services
                 {
                     Tags = t.Tags ?? "",
                     ParentId = pai?.TfsId ?? pai?.Id,
+                    BoardId = t.Id,
                     CompletedHours = t.CurrentHours is > 0 ? t.CurrentHours.Value.ToString("0.##") : "",
                     EpicType = t.EpicType ?? ""
                 });
