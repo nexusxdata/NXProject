@@ -15,7 +15,7 @@ namespace NXProject.Services
     /// De quais raízes a tela BackLogs lê, num destino só (o do TaskBoard).
     ///
     /// Regra que não muda: o backlog é dos projetos que o NX conhece — os do Portfólio daquele
-    /// destino e o cronograma aberto —, nunca o servidor inteiro. Um DevOps de empresa tem
+    /// destino, os da lista de projetos e o cronograma aberto —, nunca o servidor inteiro. Um DevOps de empresa tem
     /// milhares de itens de outros times, e trazê-los é lento e não ajuda a achar nada.
     /// </summary>
     public static class NxBacklogScope
@@ -54,7 +54,18 @@ namespace NXProject.Services
                 catch { /* sem a busca por título, ficam as raízes já conhecidas */ }
             }
 
-            // 3) Nada no Portfólio: o ID raiz da conexão do DevOps (só vale lá).
+            // 3) Lista de projetos: é dela que sai o botão Projeto do TaskBoard. Numa máquina nova
+            //    ela já vem completa, com o Portfólio local ainda vazio, e as duas telas divergiam.
+            //    A lista não diz o destino: quem não tem cadastro que diga outro é do DevOps.
+            if (kind == NxBackendKind.AzureDevOps)
+            {
+                var cadastrados = new HashSet<string>(
+                    (options.PortfolioProjectConfigs ?? new()).Select(c => c.ProjectName ?? ""),
+                    StringComparer.OrdinalIgnoreCase);
+                Soma(lista.Where(d => !cadastrados.Contains(d.Name ?? "")).Select(d => d.RootWorkItemId));
+            }
+
+            // 4) Nada cadastrado: o ID raiz da conexão do DevOps (só vale lá).
             if (roots.Count == 0 && kind == NxBackendKind.AzureDevOps) Soma(new[] { options.RootWorkItemId });
             return roots;
         }

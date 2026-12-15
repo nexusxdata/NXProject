@@ -109,6 +109,7 @@ internal static class Program
         ("BackLogs: mover - Task vai em Story, Story em Feature, Feature em EPIC; desfazer volta", BacklogsMoveRulesAndPendingTree),
         ("BackLogs: mover no Projeto Local troca o pai e acerta o nivel dos filhos", BacklogsMoveLocalFixesLevels),
         ("BackLogs: raiz inexistente no DevOps nao derruba os outros projetos", BacklogsMissingRootDoesNotFailAll),
+        ("BackLogs: traz os projetos da lista, como o botao Projeto do TaskBoard", BacklogsUsesProjectListLikeTaskBoard),
         ("BackLogs: le do DevOps so os campos da tela que existem na organizacao", BacklogsReadsOnlyExistingScreenFields),
         ("BackLogs: toda chave de texto usada existe em pt-BR e en-US", BacklogsStringsExistInBothLanguages),
         ("BackLogs: reabrir volta o que estava aberto; item excluido no servidor deixa o pai recolhido", BacklogsReopenRemembersExpansion),
@@ -2442,6 +2443,37 @@ internal static class Program
             if (!fake.LoteDosItens.Contains(c)) throw new Exception($"O lote deveria pedir {c}: {fake.LoteDosItens}");
         foreach (var c in new[] { "expand", "System.Description", "BacklogPriority" })
             if (fake.LoteDosItens.Contains(c)) throw new Exception($"O lote nao deveria citar {c}: {fake.LoteDosItens}");
+    }
+
+    /// <summary>Maquina nova: a lista de projetos vem completa e o Portfolio local tem um so. O
+    /// BackLogs abria um projeto enquanto o botao Projeto do TaskBoard mostrava todos.</summary>
+    private static void BacklogsUsesProjectListLikeTaskBoard()
+    {
+        var arquivo = Path.Combine(Path.GetTempPath(), $"nxprojetos_{Guid.NewGuid():N}.json");
+        try
+        {
+            NXProject.Services.DevOpsProjectListService.Save(new[]
+            {
+                new NXProject.Models.DevOpsProject { Name = "A", RootWorkItemId = 10 },
+                new NXProject.Models.DevOpsProject { Name = "B", RootWorkItemId = 20 },
+                new NXProject.Models.DevOpsProject { Name = "Git", RootWorkItemId = 30 },
+                new NXProject.Models.DevOpsProject { Name = "Sem raiz" }
+            }, arquivo);
+            var opts = new NXProject.Services.TfsConnectionOptions { DevOpsProjectListPath = arquivo, RootWorkItemId = 99 };
+            string Raizes() => string.Join(",", NXProject.Services.NxBacklogScope.ResolveRootsAsync(
+                opts, new NXProject.Services.DevOpsBoardSource(opts), null, 0).GetAwaiter().GetResult());
+
+            AssertEqual("10,20,30", Raizes(), "Portfolio vazio: todos os da lista com raiz");
+
+            opts.PortfolioProjectConfigs.Add(new() { ProjectName = "b", BackendKind = NXProject.Services.NxBackendKind.AzureDevOps });
+            opts.PortfolioProjectConfigs.Add(new() { ProjectName = "Git", BackendKind = NXProject.Services.NxBackendKind.GitProject });
+            AssertEqual("20,10", Raizes(), "Portfolio primeiro, sem repetir, e o de outro destino fora");
+
+            File.Delete(arquivo);
+            opts.PortfolioProjectConfigs.Clear();
+            AssertEqual("99", Raizes(), "Sem lista nem Portfolio: a raiz da conexao");
+        }
+        finally { File.Delete(arquivo); }
     }
 
     private static void BacklogsMissingRootDoesNotFailAll()
